@@ -23,6 +23,10 @@ function signSession(key: string, session: string) {
   return createHmac("sha256", key).update("arbol-navidad/session/v2:").update(session).digest();
 }
 
+function publicSessionId(nonce: string) {
+  return createHash("sha256").update("arbol-navidad/session-label/v1:").update(nonce).digest("hex").slice(0, 24);
+}
+
 export function isAccessConfigured() {
   return Boolean(signingKey());
 }
@@ -43,9 +47,18 @@ async function sessionNonce() {
   return timingSafeEqual(signSession(key, `${expiry}.${nonce}`), Buffer.from(token, "hex")) ? nonce : null;
 }
 
-export async function hasTreeSession() {
+async function activeSessionNonce() {
   const nonce = await sessionNonce();
-  return nonce ? sessionExists(nonce) : false;
+  return nonce && await sessionExists(nonce) ? nonce : null;
+}
+
+async function hasTreeSession() {
+  return Boolean(await activeSessionNonce());
+}
+
+export async function currentSessionId() {
+  const nonce = await activeSessionNonce();
+  return nonce ? publicSessionId(nonce) : null;
 }
 
 export async function requireTreeSession() {
@@ -58,11 +71,11 @@ export async function requireTreeSession() {
 
 export async function signIn(password: string, protocol: string) {
   const key = signingKey();
-  if (!key) return false;
+  if (!key) return null;
 
   const provided = createHash("sha256").update(password).digest();
   const expected = createHash("sha256").update(key).digest();
-  if (!timingSafeEqual(expected, provided)) return false;
+  if (!timingSafeEqual(expected, provided)) return null;
 
   const expiry = Math.floor(Date.now() / 1000) + sessionDuration;
   const nonce = randomBytes(16).toString("hex");
@@ -70,7 +83,7 @@ export async function signIn(password: string, protocol: string) {
   const token = signSession(key, session).toString("hex");
   await createSession(nonce, sessionDays + 1);
   await writeCookie(`${session}.${token}`, protocol, sessionDuration);
-  return true;
+  return publicSessionId(nonce);
 }
 
 export async function signOut(protocol: string) {

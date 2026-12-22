@@ -1,9 +1,10 @@
 import { failure, json, noContent, readBody, requestProtocol, sameOrigin, storageFailure } from "../../../lib/server/http";
-import { hasTreeSession, isAccessConfigured, signIn, signOut } from "../../../lib/server/session";
+import { currentSessionId, isAccessConfigured, signIn, signOut } from "../../../lib/server/session";
 
 export async function GET() {
   try {
-    return json({ authenticated: await hasTreeSession() });
+    const sessionId = await currentSessionId();
+    return json(sessionId ? { authenticated: true, sessionId } : { authenticated: false });
   } catch (error) {
     return storageFailure(error);
   }
@@ -24,8 +25,9 @@ export async function POST(request: Request) {
 
   if (typeof input?.password !== "string") return failure("Escribe la clave del árbol.", 400);
   try {
-    if (!await signIn(input.password, requestProtocol(request))) return failure("La clave no es correcta.", 401);
-    return json({ authenticated: true });
+    const sessionId = await signIn(input.password, requestProtocol(request));
+    if (!sessionId) return failure("La clave no es correcta.", 401);
+    return json({ authenticated: true, sessionId });
   } catch (error) {
     return storageFailure(error);
   }
