@@ -19,6 +19,7 @@ type Session = "checking" | "locked" | "open" | "closing";
 type EditorWork = "photo" | "save" | "delete" | "refresh" | null;
 const pendingLogout = "christmas-tree-logout-pending";
 const pendingLogoutMaxAge = 30 * 24 * 60 * 60;
+const logoutChannelName = "christmas-tree-logout";
 
 function logoutPending(): boolean {
   try {
@@ -45,6 +46,14 @@ function rememberLogout(pending: boolean) {
     else localStorage.removeItem(pendingLogout);
   } catch {
     // The cookie is already updated before notifying other tabs.
+  }
+}
+
+function announceLogout(channel: BroadcastChannel | null, state: "pending" | "complete") {
+  try {
+    channel?.postMessage(state);
+  } catch {
+    // A messaging failure must not interrupt the local closure.
   }
 }
 
@@ -469,27 +478,37 @@ export function TreeExperience() {
   const [scenePhoto, setScenePhoto] = useState<{ url: string; source: HTMLImageElement } | null>(null);
   const sessionRequest = useRef<AbortController | null>(null);
   const piecesRequest = useRef<AbortController | null>(null);
+  const sessionCheck = useRef<AbortController | null>(null);
+  const logoutChannel = useRef<BroadcastChannel | null>(null);
+  const currentSession = useRef<Session>("checking");
   const closingSession = useRef(false);
   const currentSlot = slots.find((slot) => slot.id === selected) ?? slots[0];
   const currentPiece = pieces.find((piece) => piece.id === currentSlot.id);
 
+  const updateSession = useCallback((next: Session) => {
+    currentSession.current = next;
+    setSession(next);
+  }, []);
+
   const clearSession = useCallback(() => {
     if (closingSession.current || logoutPending()) return;
+    sessionCheck.current?.abort();
     piecesRequest.current?.abort();
-    setSession("locked");
+    updateSession("locked");
     setPieces([]);
     setLoaded(false);
     setWorking(null);
     setStatus("");
     setScenePhoto(null);
-  }, []);
+  }, [updateSession]);
 
   const enterClosing = useCallback(() => {
     closingSession.current = true;
+    sessionCheck.current?.abort();
     piecesRequest.current?.abort();
-    setSession("closing");
+    updateSession("closing");
     setScenePhoto(null);
-  }, []);
+  }, [updateSession]);
 
   const finishLogout = useCallback(async () => {
     sessionRequest.current?.abort();
@@ -503,6 +522,7 @@ export function TreeExperience() {
       rememberLogout(false);
       closingSession.current = false;
       clearSession();
+      announceLogout(logoutChannel.current, "complete");
     } catch {
       if (!request.signal.aborted) setError("No pudimos cerrar la sesión. Vuelve a intentarlo.");
     } finally {
@@ -515,22 +535,25 @@ export function TreeExperience() {
     piecesRequest.current?.abort();
     const request = new AbortController();
     piecesRequest.current = request;
-    const signal = editorSignal ? AbortSignal.any([request.signal, editorSignal]) : request.signal;
+    const abortFromEditor = () => request.abort();
+    if (editorSignal?.aborted) abortFromEditor();
+    else editorSignal?.addEventListener("abort", abortFromEditor, { once: true });
 
     function ensureActive() {
       if (closingSession.current || logoutPending()) request.abort();
-      signal.throwIfAborted();
+      request.signal.throwIfAborted();
     }
 
     try {
       ensureActive();
-      const body = await requestJson<{ pieces: Piece[] }>("/api/pieces", { signal });
+      const body = await requestJson<{ pieces: Piece[] }>("/api/pieces", { signal: request.signal });
       ensureActive();
       setPieces(body.pieces);
     } catch (error) {
       ensureActive();
       throw error;
     } finally {
+      editorSignal?.removeEventListener("abort", abortFromEditor);
       if (piecesRequest.current === request) piecesRequest.current = null;
     }
   }, []);
@@ -550,23 +573,82 @@ export function TreeExperience() {
 
   useEffect(() => {
     const controller = new AbortController();
-    function syncLogout(event: StorageEvent) {
-      if (event.key !== pendingLogout || event.storageArea !== window.localStorage) return;
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel === "function") channel = new BroadcastChannel(logoutChannelName);
+    } catch {
+      // Storage events and foreground checks still cover logout.
+    }
+    logoutChannel.current = channel;
+
+    function observePendingLogout() {
+      if (closingSession.current) return;
       controller.abort();
       sessionRequest.current?.abort();
-      piecesRequest.current?.abort();
       setBusy(false);
-      if (logoutPending()) {
-        enterClosing();
-        setError("Puedes completar el cierre desde esta pestaña.");
-      } else {
-        closingSession.current = false;
-        setError("");
-        clearSession();
-      }
+      enterClosing();
+      setError("Puedes completar el cierre desde esta pestaña.");
     }
 
-    window.addEventListener("storage", syncLogout);
+    function observeConfirmedLogout() {
+      controller.abort();
+      sessionRequest.current?.abort();
+      closingSession.current = false;
+      setBusy(false);
+      setError("");
+      clearSession();
+    }
+
+    function checkSharedSession() {
+      if (logoutPending()) {
+        observePendingLogout();
+        return;
+      }
+      const observed = currentSession.current;
+      if ((observed !== "open" && observed !== "closing") ||
+          (sessionCheck.current && !sessionCheck.current.signal.aborted)) return;
+
+      const check = new AbortController();
+      sessionCheck.current = check;
+      function confirmIfCurrent() {
+        if (!check.signal.aborted && currentSession.current === observed && !logoutPending()) observeConfirmedLogout();
+      }
+      void requestJson<{ authenticated: boolean }>("/api/session", { signal: check.signal })
+        .then((body) => { if (!body.authenticated) confirmIfCurrent(); })
+        .catch((error: unknown) => {
+          if (error instanceof RequestError && error.status === 401) confirmIfCurrent();
+        })
+        .finally(() => { if (sessionCheck.current === check) sessionCheck.current = null; });
+    }
+
+    function syncLogout() {
+      if (logoutPending()) observePendingLogout();
+      else if (closingSession.current || currentSession.current === "checking") observeConfirmedLogout();
+      else checkSharedSession();
+    }
+
+    function onStorage(event: StorageEvent) {
+      if (event.key !== pendingLogout) return;
+      try {
+        if (event.storageArea !== window.localStorage) return;
+      } catch {
+        return;
+      }
+      syncLogout();
+    }
+
+    function onMessage(event: MessageEvent<unknown>) {
+      if (event.data === "pending" || event.data === "complete") syncLogout();
+    }
+
+    function onVisibility() {
+      if (document.visibilityState === "visible") checkSharedSession();
+    }
+
+    channel?.addEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", checkSharedSession);
+    document.addEventListener("visibilitychange", onVisibility);
     if (logoutPending()) {
       queueMicrotask(() => {
         if (controller.signal.aborted) return;
@@ -577,12 +659,12 @@ export function TreeExperience() {
       requestJson<{ authenticated: boolean }>("/api/session", { signal: controller.signal })
         .then((body) => {
           if (controller.signal.aborted || logoutPending()) return;
-          setSession(body.authenticated ? "open" : "locked");
+          updateSession(body.authenticated ? "open" : "locked");
           if (body.authenticated) void loadPieces();
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted || logoutPending()) return;
-          setSession("locked");
+          updateSession("locked");
           setError(errorMessage(error));
         });
     }
@@ -590,9 +672,14 @@ export function TreeExperience() {
       controller.abort();
       sessionRequest.current?.abort();
       piecesRequest.current?.abort();
-      window.removeEventListener("storage", syncLogout);
+      sessionCheck.current?.abort();
+      if (logoutChannel.current === channel) logoutChannel.current = null;
+      channel?.close();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", checkSharedSession);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [clearSession, enterClosing, finishLogout, loadPieces]);
+  }, [clearSession, enterClosing, finishLogout, loadPieces, updateSession]);
 
   async function unlock(password: string) {
     if (logoutPending()) return;
@@ -608,7 +695,7 @@ export function TreeExperience() {
         signal: request.signal,
       });
       if (request.signal.aborted || logoutPending()) return;
-      setSession("open");
+      updateSession("open");
       await loadPieces();
     } catch (error) {
       if (!request.signal.aborted) setError(errorMessage(error));
@@ -621,6 +708,7 @@ export function TreeExperience() {
   function lock() {
     rememberLogout(true);
     enterClosing();
+    announceLogout(logoutChannel.current, "pending");
     void finishLogout();
   }
 
