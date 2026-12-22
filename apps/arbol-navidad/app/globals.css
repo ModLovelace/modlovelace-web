@@ -92,6 +92,17 @@ button:disabled:focus-visible { outline: none; }
 
 .access-content { width: min(100%, 450px); }
 
+.closing-view {
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+}
+
+.closing-view h1 {
+  font: 400 clamp(2.25rem, 6vw, 4rem) / 1.05 var(--heading);
+  margin: 0;
+}
+
 .access h1,
 .stage-heading h1,
 .editor h2 {

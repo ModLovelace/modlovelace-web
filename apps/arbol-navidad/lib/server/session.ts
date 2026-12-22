@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { failure, storageFailure } from "./http";
 import { createSession, removeSession, sessionExists } from "./session-storage";
 
 const sessionDays = 7;
@@ -44,12 +45,14 @@ async function sessionNonce() {
 
 export async function hasTreeSession() {
   const nonce = await sessionNonce();
-  if (!nonce) return false;
+  return nonce ? sessionExists(nonce) : false;
+}
 
+export async function requireTreeSession() {
   try {
-    return await sessionExists(nonce);
-  } catch {
-    return false;
+    return await hasTreeSession() ? null : failure("Ingresa la clave para abrir el árbol.", 401);
+  } catch (error) {
+    return storageFailure(error);
   }
 }
 

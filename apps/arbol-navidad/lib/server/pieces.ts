@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BlobError, BlobNotFoundError, BlobPreconditionFailedError, BlobUnknownError, del, get, head, list, put } from "@vercel/blob";
 import { isSlotId } from "../slots";
@@ -137,22 +137,36 @@ export async function deletePiece(id: string, revision: string) {
   }
 }
 
-export async function piecePhoto(id: string) {
+export async function piecePhoto(id: string, revision: string | null) {
   const directory = localDirectory();
   if (directory) {
     try {
       const path = join(/* turbopackIgnore: true */ directory, id);
-      const photo = await readFile(/* turbopackIgnore: true */ path);
-      if (photo.byteLength <= emptyPiece.length) return null;
-      return new Blob([Uint8Array.from(photo)]).stream();
+      const file = await open(/* turbopackIgnore: true */ path, "r");
+      try {
+        const metadata = await file.stat();
+        if (revision !== null && localRevision(metadata) !== revision) throw new PieceConflict();
+        if (metadata.size <= emptyPiece.length) return null;
+        return new Blob([Uint8Array.from(await file.readFile())]).stream();
+      } finally {
+        await file.close();
+      }
     } catch (error) {
-      if (isMissing(error)) return null;
-      throw error;
+      if (!isMissing(error)) throw error;
+      if (revision !== null) throw new PieceConflict();
+      return null;
     }
   }
 
   const result = await get(blobPath(id), { access: "private", useCache: false });
-  if (result?.statusCode !== 200) return null;
+  if (result?.statusCode !== 200) {
+    if (revision !== null) throw new PieceConflict();
+    return null;
+  }
+  if (revision !== null && result.blob.etag !== revision) {
+    await result.stream.cancel();
+    throw new PieceConflict();
+  }
   if (result.blob.contentType !== "image/webp") {
     await result.stream.cancel();
     return null;

@@ -2,7 +2,11 @@ import { failure, json, noContent, readBody, requestProtocol, sameOrigin, storag
 import { hasTreeSession, isAccessConfigured, signIn, signOut } from "../../../lib/server/session";
 
 export async function GET() {
-  return json({ authenticated: await hasTreeSession() });
+  try {
+    return json({ authenticated: await hasTreeSession() });
+  } catch (error) {
+    return storageFailure(error);
+  }
 }
 
 export async function POST(request: Request) {

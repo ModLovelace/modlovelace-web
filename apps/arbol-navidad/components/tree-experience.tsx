@@ -15,8 +15,26 @@ const Scene = dynamic(() => import("./tree-scene").then((module) => module.TreeS
 type Slot = (typeof slots)[number];
 export type Piece = { id: string; hasPhoto: boolean; revision: string };
 type Selection = { slot: Slot; piece?: Piece };
-type Session = "checking" | "locked" | "open";
+type Session = "checking" | "locked" | "open" | "closing";
 type EditorWork = "photo" | "save" | "delete" | "refresh" | null;
+const pendingLogout = "christmas-tree-logout-pending";
+
+function logoutPending(): boolean {
+  try {
+    return sessionStorage.getItem(pendingLogout) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function rememberLogout(pending: boolean) {
+  try {
+    if (pending) sessionStorage.setItem(pendingLogout, "true");
+    else sessionStorage.removeItem(pendingLogout);
+  } catch {
+    // Closing still takes place if this browser blocks session storage.
+  }
+}
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) {
@@ -144,14 +162,14 @@ function AccessForm({ onUnlock, error, busy, checking }: {
   </div>;
 }
 
-function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUnauthorized, onConflict, onPhotoLoaded }: {
+function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUnauthorized, onRefresh, onPhotoLoaded }: {
   selection: Selection;
   working: EditorWork;
   setWorking: (work: EditorWork) => void;
   onSaved: (piece: Piece) => void;
   onDeleted: (id: string) => void;
   onUnauthorized: () => void;
-  onConflict: () => Promise<void>;
+  onRefresh: () => Promise<void>;
   onPhotoLoaded: (url: string, source: HTMLImageElement) => void;
 }) {
   const [draft, setDraft] = useState<{ file: Blob; url: string } | null>(null);
@@ -159,10 +177,21 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState<"refresh" | "review" | null>(null);
+  const [photoAttempt, setPhotoAttempt] = useState(0);
+  const [loadedPhoto, setLoadedPhoto] = useState("");
+  const [failedPhoto, setFailedPhoto] = useState("");
   const { slot, piece } = selection;
-  const image = (conflict === null && draft?.url) || (!removePhoto && piece?.hasPhoto ? photoUrl(piece) : "");
   const isGift = slot.kind === "gift";
   const revision = piece?.revision ?? "new";
+  const awaitingRefresh = conflict === "refresh";
+  const showCurrent = conflict === "review";
+  const savedPhoto = !removePhoto && piece?.hasPhoto ? photoUrl(piece) : "";
+  const showSavedPhoto = Boolean(savedPhoto && !awaitingRefresh && (!draft || showCurrent));
+  const savedPhotoSrc = photoAttempt ? `${savedPhoto}&retry=${photoAttempt}` : savedPhoto;
+  const image = showSavedPhoto ? savedPhotoSrc : (conflict === null && draft?.url) || "";
+  const photoFailed = showSavedPhoto && failedPhoto === savedPhotoSrc;
+  const currentPhotoVisible = !piece?.hasPhoto || (showSavedPhoto && !photoFailed && loadedPhoto === savedPhotoSrc);
+  const waitingForPhoto = showSavedPhoto && !photoFailed && loadedPhoto !== savedPhotoSrc;
   const editorActive = useRef(false);
 
   useEffect(() => {
@@ -183,7 +212,6 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
       if (!editorActive.current) return;
       setDraft({ file: prepared, url: URL.createObjectURL(prepared) });
       setRemovePhoto(false);
-      if (conflict === "review") setConflict(null);
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -191,10 +219,11 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
     }
   }
 
-  async function refreshConflict() {
+  async function refreshCurrentPiece(afterConflict: boolean) {
     try {
-      await onConflict();
-      setConflict("review");
+      await onRefresh();
+      setPhotoAttempt((attempt) => attempt + 1);
+      if (afterConflict) setConflict("review");
       setError("");
     } catch (error) {
       if (error instanceof RequestError && error.status === 401) onUnauthorized();
@@ -209,14 +238,14 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
       setConflict("refresh");
       setConfirmDelete(false);
       setRemovePhoto(false);
-      await refreshConflict();
+      await refreshCurrentPiece(true);
     } else {
       setError(errorMessage(error));
     }
   }
 
   async function save() {
-    if (working || conflict === "refresh") return;
+    if (working || awaitingRefresh || (showCurrent && !currentPhotoVisible)) return;
     const data = new FormData();
     if (draft) {
       data.append("photo", draft.file, draft.file instanceof File ? draft.file.name : "recuerdo.webp");
@@ -263,14 +292,11 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
     setWorking("refresh");
     setError("");
     try {
-      await refreshConflict();
+      await refreshCurrentPiece(conflict !== null);
     } finally {
       setWorking(null);
     }
   }
-
-  const awaitingRefresh = conflict === "refresh";
-  const showCurrent = conflict === "review";
 
   return <>
     <div className="editor-heading">
@@ -278,16 +304,22 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
       <h2>{slot.label}</h2>
     </div>
     <div className="photo-preview" data-kind={slot.kind} style={{ "--piece-color": slot.color } as React.CSSProperties}>
-      {image ? <Image src={image} alt={`Foto de ${slot.label.toLowerCase()}`} fill
+      {image && !photoFailed ? <Image key={image} src={image} alt={`Foto de ${slot.label.toLowerCase()}`} fill
         sizes="(max-width: 820px) 85vw, 340px" loading="eager" unoptimized
+        style={waitingForPhoto ? { visibility: "hidden" } : undefined}
         onLoad={(event) => {
-          if (slot.kind === "ornament" && piece?.hasPhoto && image === photoUrl(piece)) {
-            onPhotoLoaded(image, event.currentTarget);
-          }
-        }} /> :
+          if (!showSavedPhoto) return;
+          setLoadedPhoto(image);
+          if (slot.kind === "ornament") onPhotoLoaded(savedPhoto, event.currentTarget);
+        }}
+        onError={() => { if (showSavedPhoto) setFailedPhoto(image); }} /> : null}
+      {(!image || waitingForPhoto || photoFailed) &&
         <span className="photo-placeholder">
           <span className={isGift ? "gift-icon" : "ornament-icon"} aria-hidden="true" />
-          {piece ? "Espacio para una foto" : "Agrega una foto si quieres"}
+          {photoFailed ? "No pudimos cargar la foto guardada" :
+            awaitingRefresh ? "Actualizando la pieza…" :
+            waitingForPhoto ? "Cargando foto guardada…" :
+            piece ? "Espacio para una foto" : "Agrega una foto si quieres"}
         </span>}
     </div>
     <div className="photo-actions">
@@ -310,29 +342,32 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
           }} />
       </label>
     </div>
-    {!conflict && image && <button className="text-button remove-photo" type="button" onClick={() => {
+    {!conflict && image && !photoFailed && <button className="text-button remove-photo" type="button" onClick={() => {
       if (draft) setDraft(null);
       else setRemovePhoto(true);
     }} disabled={working !== null}>{draft ? "Quitar foto seleccionada" : "Quitar foto"}</button>}
     {removePhoto && !draft && <button className="text-button remove-photo" type="button"
       onClick={() => setRemovePhoto(false)} disabled={working !== null}>Restaurar foto</button>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    {awaitingRefresh && error && <button type="button" className="button outline-button"
+    {((awaitingRefresh && error) || photoFailed) && <button type="button" className="button outline-button"
       onClick={() => void retryRefresh()} disabled={working !== null}>Actualizar pieza</button>}
     {showCurrent && <div className="confirm-delete">
-      <p className="form-error" role="alert">Alguien cambió esta ubicación. Estás viendo la versión actual.</p>
+      <p className="form-error" role="alert">
+        {currentPhotoVisible ? "Alguien cambió esta ubicación. Estás viendo la versión actual." :
+          "Alguien cambió esta ubicación. Revisa la foto guardada antes de reemplazarla."}
+      </p>
       {draft && <>
         <p>Tu foto sigue lista. Puedes guardarla o descartarla.</p>
         <button type="button" className="text-button" onClick={() => {
           setDraft(null);
-          setConflict(null);
         }} disabled={working !== null}>Descartar mi foto</button>
       </>}
       {!draft && <button type="button" className="text-button" onClick={() => setConflict(null)}
-        disabled={working !== null}>Revisado</button>}
+        disabled={working !== null || !currentPhotoVisible}>Revisado</button>}
     </div>}
     <button type="button" className="button primary-button save-button" onClick={() => void save()}
-      disabled={working !== null || awaitingRefresh || (showCurrent && !draft) || (!!piece && !draft && !removePhoto)}>
+      disabled={working !== null || awaitingRefresh || (showCurrent && (!draft || !currentPhotoVisible)) ||
+        (!!piece && !draft && !removePhoto)}>
       {working === "photo" ? "Preparando foto…" : working === "save" ? "Guardando…" :
         showCurrent && draft ? "Guardar mi foto" :
         piece ? "Guardar cambios" : isGift ? "Colocar regalo" : "Colgar adorno"}
@@ -375,6 +410,20 @@ export function TreeExperience() {
     setScenePhoto(null);
   }, []);
 
+  const finishLogout = useCallback(async (signal?: AbortSignal) => {
+    setBusy(true);
+    setError("");
+    try {
+      await requestJson("/api/session", { method: "DELETE", signal });
+      rememberLogout(false);
+      if (!signal?.aborted) clearSession();
+    } catch {
+      if (!signal?.aborted) setError("No pudimos cerrar la sesión. Vuelve a intentarlo.");
+    } finally {
+      if (!signal?.aborted) setBusy(false);
+    }
+  }, [clearSession]);
+
   const refreshPieces = useCallback(async () => {
     const body = await requestJson<{ pieces: Piece[] }>("/api/pieces");
     setPieces(body.pieces);
@@ -393,6 +442,15 @@ export function TreeExperience() {
 
   useEffect(() => {
     const controller = new AbortController();
+    if (logoutPending()) {
+      queueMicrotask(() => {
+        if (controller.signal.aborted) return;
+        setSession("closing");
+        void finishLogout(controller.signal);
+      });
+      return () => controller.abort();
+    }
+
     requestJson<{ authenticated: boolean }>("/api/session", { signal: controller.signal })
       .then((body) => {
         setSession(body.authenticated ? "open" : "locked");
@@ -404,7 +462,7 @@ export function TreeExperience() {
         setError(errorMessage(error));
       });
     return () => controller.abort();
-  }, [loadPieces]);
+  }, [finishLogout, loadPieces]);
 
   async function unlock(password: string) {
     setBusy(true);
@@ -424,17 +482,11 @@ export function TreeExperience() {
     }
   }
 
-  async function lock() {
-    setBusy(true);
-    setError("");
-    try {
-      await requestJson("/api/session", { method: "DELETE" });
-      clearSession();
-    } catch (error) {
-      setError(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+  function lock() {
+    rememberLogout(true);
+    setSession("closing");
+    setScenePhoto(null);
+    void finishLogout();
   }
 
   function select(slot: Slot) {
@@ -468,11 +520,25 @@ export function TreeExperience() {
   const handleSceneUnavailable = useCallback(() => setSceneUnavailable(true), []);
   const open = session === "open";
 
+  if (session === "closing") {
+    return <main className="experience closing-view">
+      <div className="access-content">
+        <h1 role="status">{error ? "Cierre de sesión pendiente" : "Cerrando sesión…"}</h1>
+        {error && <>
+          <p role="alert">{error}</p>
+          <button type="button" className="button primary-button" onClick={() => void finishLogout()} disabled={busy}>
+            Reintentar cierre
+          </button>
+        </>}
+      </div>
+    </main>;
+  }
+
   return <main className={open ? "experience is-open" : "experience is-locked"}>
     <header className="masthead">
       <a href="https://modlovelace.com" className="home-link"><span aria-hidden="true">✧</span> ModLovelace</a>
-      {open && <button type="button" className="button outline-button lock-button" onClick={() => void lock()}
-        disabled={busy || working !== null}>{busy ? "Cerrando…" : "Cerrar sesión"}</button>}
+      {open && <button type="button" className="button outline-button lock-button" onClick={lock}
+        disabled={busy || working !== null}>Cerrar sesión</button>}
     </header>
 
     <div className="tree-layout">
@@ -481,14 +547,14 @@ export function TreeExperience() {
       <section className="stage" aria-label="Árbol de Navidad en tres dimensiones">
         <div className="stage-backdrop" aria-hidden="true" />
         {open && <div className="stage-heading"><h1>El árbol de <em>Navidad.</em></h1></div>}
-        {!sceneUnavailable ?
+        {session !== "checking" && (!sceneUnavailable ?
           <Scene interactive={open && loaded} pieces={pieces} selected={selected}
             selectedPhoto={currentPiece?.hasPhoto && scenePhoto?.url === photoUrl(currentPiece) ? scenePhoto.source : undefined}
             onSelect={(id) => {
               const slot = slots.find((item) => item.id === id);
               if (slot) select(slot);
             }}
-            onReady={handleSceneReady} onUnavailable={handleSceneUnavailable} /> : <SceneFallback />}
+            onReady={handleSceneReady} onUnavailable={handleSceneUnavailable} /> : <SceneFallback />)}
         {open && sceneReady && !sceneUnavailable &&
           <p className="stage-hint">Arrastra para girar · Acerca para ver los detalles</p>}
       </section>
@@ -520,7 +586,10 @@ export function TreeExperience() {
           </select>
           <PieceEditor key={currentSlot.id} working={working} setWorking={setWorking}
             selection={{ slot: currentSlot, piece: currentPiece }} onSaved={saved}
-            onDeleted={deleted} onUnauthorized={clearSession} onConflict={refreshPieces}
+            onDeleted={deleted} onUnauthorized={clearSession} onRefresh={() => {
+              setScenePhoto(null);
+              return refreshPieces();
+            }}
             onPhotoLoaded={(url, source) => setScenePhoto({ url, source })} />
           <p className="editor-status" role="status">{status}</p>
         </>}

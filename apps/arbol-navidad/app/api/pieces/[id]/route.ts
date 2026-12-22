@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { failure, json, noContent, readBody, sameOrigin, storageFailure } from "../../../../lib/server/http";
 import { deletePiece, PieceConflict, savePiece } from "../../../../lib/server/pieces";
-import { hasTreeSession } from "../../../../lib/server/session";
+import { requireTreeSession } from "../../../../lib/server/session";
 import { isSlotId } from "../../../../lib/slots";
 
 type PieceContext = { params: Promise<{ id: string }> };
@@ -21,7 +21,8 @@ function pieceRevision(request: Request) {
 }
 
 export async function PUT(request: Request, { params }: PieceContext) {
-  if (!await hasTreeSession()) return failure("Ingresa la clave para abrir el árbol.", 401);
+  const denied = await requireTreeSession();
+  if (denied) return denied;
   if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
   const { id } = await params;
   if (!isSlotId(id)) return failure("Ese espacio no existe.", 404);
@@ -75,7 +76,8 @@ export async function PUT(request: Request, { params }: PieceContext) {
 }
 
 export async function DELETE(request: Request, { params }: PieceContext) {
-  if (!await hasTreeSession()) return failure("Ingresa la clave para abrir el árbol.", 401);
+  const denied = await requireTreeSession();
+  if (denied) return denied;
   if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
   const { id } = await params;
   if (!isSlotId(id)) return failure("Ese espacio no existe.", 404);
