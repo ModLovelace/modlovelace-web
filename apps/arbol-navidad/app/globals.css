@@ -397,6 +397,9 @@ button:disabled:focus-visible { outline: none; }
   background: #0c1813;
 }
 
+.draft-photo { margin-top: 0.8rem; }
+.draft-photo .photo-preview { width: min(100%, 145px); min-height: 0; }
+
 .photo-placeholder {
   color: #dce3d6;
   font-size: 0.78rem;
