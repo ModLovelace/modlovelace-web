@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { ArrowRight, Camera, Images } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { slots } from "../lib/slots";
 
@@ -18,10 +18,16 @@ type Selection = { slot: Slot; piece?: Piece };
 type Session = "checking" | "locked" | "open" | "closing";
 type EditorWork = "photo" | "save" | "delete" | "refresh" | null;
 const pendingLogout = "christmas-tree-logout-pending";
+const pendingLogoutMaxAge = 30 * 24 * 60 * 60;
 
 function logoutPending(): boolean {
   try {
-    return localStorage.getItem(pendingLogout) === "true";
+    if (localStorage.getItem(pendingLogout) === "true") return true;
+  } catch {
+    // The host cookie can keep the marker when local storage is blocked.
+  }
+  try {
+    return document.cookie.split(";").some((entry) => entry.trim() === `${pendingLogout}=true`);
   } catch {
     return false;
   }
@@ -29,10 +35,16 @@ function logoutPending(): boolean {
 
 function rememberLogout(pending: boolean) {
   try {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${pendingLogout}=${pending ? "true" : ""}; Path=/; SameSite=Strict; Max-Age=${pending ? pendingLogoutMaxAge : 0}${secure}`;
+  } catch {
+    // Local storage still keeps the marker if the browser blocks cookies.
+  }
+  try {
     if (pending) localStorage.setItem(pendingLogout, "true");
     else localStorage.removeItem(pendingLogout);
   } catch {
-    // Closing still takes place if this browser blocks local storage.
+    // The cookie is already updated before notifying other tabs.
   }
 }
 
@@ -64,7 +76,8 @@ function photoUrl(piece: Piece): string {
   return `/api/pieces/${piece.id}/photo?v=${encodeURIComponent(piece.revision)}`;
 }
 
-async function preparePhoto(file: File): Promise<Blob> {
+async function preparePhoto(file: File, signal: AbortSignal): Promise<Blob> {
+  signal.throwIfAborted();
   const isHeic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
   const uploadLimit = 3 * 1024 * 1024;
   if (!file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp|avif)$/i.test(file.name)) {
@@ -81,6 +94,7 @@ async function preparePhoto(file: File): Promise<Blob> {
     image = bitmap;
     release = () => bitmap.close();
   } catch {
+    signal.throwIfAborted();
     if (!isHeic) {
       if (file.size <= uploadLimit) return file;
       throw new Error("Tu navegador no puede preparar esta foto. Elige un archivo JPG, PNG o WebP.");
@@ -93,6 +107,7 @@ async function preparePhoto(file: File): Promise<Blob> {
       await nativeImage.decode();
     } catch {
       URL.revokeObjectURL(src);
+      signal.throwIfAborted();
       throw new Error("Tu navegador no puede convertir esta foto HEIC. Elige una versión JPG, PNG o WebP.");
     }
     image = nativeImage;
@@ -100,6 +115,7 @@ async function preparePhoto(file: File): Promise<Blob> {
   }
 
   try {
+    signal.throwIfAborted();
     const scale = Math.min(1, 1200 / Math.max(image.width, image.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(image.width * scale));
@@ -108,8 +124,10 @@ async function preparePhoto(file: File): Promise<Blob> {
     if (!ctx) throw new Error("No se pudo preparar la foto. Prueba con otra imagen.");
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const optimized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.85));
+    signal.throwIfAborted();
     if (optimized && optimized.size <= uploadLimit) return optimized;
     const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    signal.throwIfAborted();
     if (jpeg && jpeg.size <= uploadLimit) return jpeg;
     throw new Error("No se pudo preparar la foto. Elige otra imagen JPG, PNG o WebP.");
   } finally {
@@ -173,7 +191,7 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
   onSaved: (piece: Piece) => void;
   onDeleted: (id: string) => void;
   onUnauthorized: () => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: (signal: AbortSignal) => Promise<void>;
   onPhotoLoaded: (url: string, source: HTMLImageElement) => void;
 }) {
   const [draft, setDraft] = useState<{ file: Blob; url: string } | null>(null);
@@ -198,109 +216,137 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
   const currentPhotoVisible = !piece?.hasPhoto || (showSavedPhoto && !photoFailed && loadedPhoto === savedPhotoSrc);
   const waitingForPhoto = showSavedPhoto && !photoFailed && loadedPhoto !== savedPhotoSrc;
   const editorActive = useRef(false);
+  const editorRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     editorActive.current = true;
-    return () => { editorActive.current = false; };
+    return () => {
+      editorActive.current = false;
+      editorRequest.current?.abort();
+      editorRequest.current = null;
+    };
   }, []);
 
   useEffect(() => {
     if (draft) return () => URL.revokeObjectURL(draft.url);
   }, [draft]);
 
-  async function selectPhoto(file?: File) {
-    if (!file || working) return;
+  function startOperation(work: NonNullable<EditorWork>) {
+    if (!editorActive.current || working || editorRequest.current || logoutPending()) return;
+    const request = new AbortController();
+    editorRequest.current = request;
     setError("");
-    setWorking("photo");
+    setWorking(work);
+    return request;
+  }
+
+  function isCurrent(request: AbortController) {
+    return editorActive.current && editorRequest.current === request &&
+      !request.signal.aborted && !logoutPending();
+  }
+
+  function finishOperation(request: AbortController) {
+    if (!isCurrent(request)) return;
+    editorRequest.current = null;
+    setWorking(null);
+  }
+
+  async function selectPhoto(file?: File) {
+    if (!file) return;
+    const request = startOperation("photo");
+    if (!request) return;
     try {
-      const prepared = await preparePhoto(file);
-      if (!editorActive.current) return;
+      const prepared = await preparePhoto(file, request.signal);
+      if (!isCurrent(request)) return;
       setDraft({ file: prepared, url: URL.createObjectURL(prepared) });
       setRemovePhoto(false);
     } catch (error) {
-      setError(errorMessage(error));
+      if (isCurrent(request)) setError(errorMessage(error));
     } finally {
-      setWorking(null);
+      finishOperation(request);
     }
   }
 
-  async function refreshCurrentPiece(afterConflict: boolean) {
+  async function refreshCurrentPiece(afterConflict: boolean, request: AbortController) {
     try {
-      await onRefresh();
+      await onRefresh(request.signal);
+      if (!isCurrent(request)) return;
       setPhotoAttempt((attempt) => attempt + 1);
       if (afterConflict) setConflict("review");
       setError("");
     } catch (error) {
-      if (requestAborted(error)) return;
+      if (!isCurrent(request) || requestAborted(error)) return;
       if (error instanceof RequestError && error.status === 401) onUnauthorized();
       else setError("No pudimos cargar la versión actual. Vuelve a intentarlo.");
     }
   }
 
-  async function handleMutationError(error: unknown) {
+  async function handleMutationError(error: unknown, request: AbortController) {
+    if (!isCurrent(request)) return;
     if (error instanceof RequestError && error.status === 401) {
       onUnauthorized();
     } else if (error instanceof RequestError && error.status === 409) {
       setConflict("refresh");
       setConfirmDelete(false);
       setRemovePhoto(false);
-      await refreshCurrentPiece(true);
+      await refreshCurrentPiece(true, request);
     } else {
       setError(errorMessage(error));
     }
   }
 
   async function save() {
-    if (working || awaitingRefresh || !currentPhotoVisible) return;
+    if (awaitingRefresh || !currentPhotoVisible) return;
+    const request = startOperation("save");
+    if (!request) return;
     const data = new FormData();
     if (draft) {
       data.append("photo", draft.file, draft.file instanceof File ? draft.file.name : "recuerdo.webp");
     }
-    setWorking("save");
-    setError("");
     try {
       const body = await requestJson<{ piece: Piece }>(`/api/pieces/${slot.id}`, {
-        method: "PUT", headers: { "X-Piece-Revision": revision }, body: data,
+        method: "PUT", headers: { "X-Piece-Revision": revision }, body: data, signal: request.signal,
       });
+      if (!isCurrent(request)) return;
       setDraft(null);
       setRemovePhoto(false);
       setConflict(null);
       onSaved(body.piece);
     } catch (error) {
-      await handleMutationError(error);
+      await handleMutationError(error, request);
     } finally {
-      setWorking(null);
+      finishOperation(request);
     }
   }
 
   async function remove() {
-    if (working || awaitingRefresh || !currentPhotoVisible) return;
-    setWorking("delete");
-    setError("");
+    if (awaitingRefresh || !currentPhotoVisible) return;
+    const request = startOperation("delete");
+    if (!request) return;
     try {
       await requestJson(`/api/pieces/${slot.id}`, {
-        method: "DELETE", headers: { "X-Piece-Revision": revision },
+        method: "DELETE", headers: { "X-Piece-Revision": revision }, signal: request.signal,
       });
+      if (!isCurrent(request)) return;
       setDraft(null);
       setRemovePhoto(false);
       setConfirmDelete(false);
       setConflict(null);
       onDeleted(slot.id);
     } catch (error) {
-      await handleMutationError(error);
+      await handleMutationError(error, request);
     } finally {
-      setWorking(null);
+      finishOperation(request);
     }
   }
 
   async function retryRefresh() {
-    if (working) return;
-    setWorking("refresh");
-    setError("");
+    const request = startOperation("refresh");
+    if (!request) return;
     try {
-      await refreshCurrentPiece(conflict !== null);
+      await refreshCurrentPiece(conflict !== null, request);
     } finally {
-      setWorking(null);
+      finishOperation(request);
     }
   }
 
@@ -315,11 +361,13 @@ function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUna
         sizes="(max-width: 820px) 85vw, 340px" loading="eager" unoptimized
         style={waitingForPhoto ? { visibility: "hidden" } : undefined}
         onLoad={(event) => {
-          if (!showSavedPhoto) return;
+          if (!showSavedPhoto || !editorActive.current || logoutPending()) return;
           setLoadedPhoto(image);
           if (slot.kind === "ornament") onPhotoLoaded(savedPhoto, event.currentTarget);
         }}
-        onError={() => { if (showSavedPhoto) setFailedPhoto(image); }} /> : null}
+        onError={() => {
+          if (showSavedPhoto && editorActive.current && !logoutPending()) setFailedPhoto(image);
+        }} /> : null}
       {(!image || waitingForPhoto || photoFailed) &&
         <span className="photo-placeholder">
           <span className={isGift ? "gift-icon" : "ornament-icon"} aria-hidden="true" />
@@ -463,19 +511,20 @@ export function TreeExperience() {
     }
   }, [clearSession]);
 
-  const refreshPieces = useCallback(async () => {
+  const refreshPieces = useCallback(async (editorSignal?: AbortSignal) => {
     piecesRequest.current?.abort();
     const request = new AbortController();
     piecesRequest.current = request;
+    const signal = editorSignal ? AbortSignal.any([request.signal, editorSignal]) : request.signal;
 
     function ensureActive() {
       if (closingSession.current || logoutPending()) request.abort();
-      request.signal.throwIfAborted();
+      signal.throwIfAborted();
     }
 
     try {
       ensureActive();
-      const body = await requestJson<{ pieces: Piece[] }>("/api/pieces", { signal: request.signal });
+      const body = await requestJson<{ pieces: Piece[] }>("/api/pieces", { signal });
       ensureActive();
       setPieces(body.pieces);
     } catch (error) {
@@ -672,9 +721,10 @@ export function TreeExperience() {
           </select>
           <PieceEditor key={currentSlot.id} working={working} setWorking={setWorking}
             selection={{ slot: currentSlot, piece: currentPiece }} onSaved={saved}
-            onDeleted={deleted} onUnauthorized={clearSession} onRefresh={() => {
+            onDeleted={deleted} onUnauthorized={clearSession} onRefresh={(signal) => {
+              signal.throwIfAborted();
               setScenePhoto(null);
-              return refreshPieces();
+              return refreshPieces(signal);
             }}
             onPhotoLoaded={(url, source) => setScenePhoto({ url, source })} />
           <p className="editor-status" role="status">{status}</p>
