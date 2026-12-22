@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { ArrowRight, Camera, Images } from "lucide-react";
+import { ArrowDown, ArrowRight, Camera, Images, Maximize } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { slots } from "../lib/slots";
@@ -492,6 +492,7 @@ export function TreeExperience() {
   const [status, setStatus] = useState("");
   const [sceneReady, setSceneReady] = useState(false);
   const [sceneUnavailable, setSceneUnavailable] = useState(false);
+  const [frameRequest, setFrameRequest] = useState(0);
   const [scenePhoto, setScenePhoto] = useState<{ url: string; source: HTMLImageElement } | null>(null);
   const sessionRequest = useRef<AbortController | null>(null);
   const piecesRequest = useRef<AbortController | null>(null);
@@ -841,17 +842,31 @@ export function TreeExperience() {
         {open && <div className="stage-heading"><h1>El árbol de <em>Navidad.</em></h1></div>}
         {session !== "checking" && (!sceneUnavailable ?
           <Scene interactive={open && loaded} pieces={pieces} selected={selected}
+            frameRequest={frameRequest}
             selectedPhoto={currentPiece?.hasPhoto && scenePhoto?.url === photoUrl(currentPiece) ? scenePhoto.source : undefined}
             onSelect={(id) => {
               const slot = slots.find((item) => item.id === id);
               if (slot) select(slot);
             }}
             onReady={handleSceneReady} onUnavailable={handleSceneUnavailable} /> : <SceneFallback />)}
-        {open && sceneReady && !sceneUnavailable &&
-          <p className="stage-hint">Arrastra para girar · Acerca para ver los detalles</p>}
+        {open && <div className="stage-controls">
+          {sceneReady && !sceneUnavailable && <p className="stage-hint">
+            <span className="pointer-hint">Arrastra para girar · Rueda para acercar · Botón derecho para desplazar</span>
+            <span className="touch-hint">Un dedo para girar · Dos para acercar y desplazar</span>
+          </p>}
+          <div className="stage-actions">
+            {sceneReady && !sceneUnavailable && <button type="button" className="button outline-button"
+              onClick={() => setFrameRequest((request) => request + 1)}>
+              <Maximize size={16} aria-hidden="true" /> Árbol completo
+            </button>}
+            <a className="button primary-button stage-editor-link" href="#decoracion-arbol">
+              Decorar <ArrowDown size={16} aria-hidden="true" />
+            </a>
+          </div>
+        </div>}
       </section>
 
-      {open && <aside className="editor" aria-label="Decoración del árbol">
+      {open && <aside id="decoracion-arbol" className="editor" aria-label="Decoración del árbol" tabIndex={-1}>
         {error && <p className="form-error" role="alert">{error}</p>}
         {!loaded ? (
           <div className="editor-heading">

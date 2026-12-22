@@ -4,7 +4,8 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Component, useEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, Shape, SRGBColorSpace, Vector3,
+  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, MathUtils, PerspectiveCamera,
+  Shape, SRGBColorSpace, TOUCH, Vector3,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { slots } from "../lib/slots";
@@ -244,19 +245,61 @@ function SampleDecorations() {
   </>;
 }
 
-function SceneControls({ interactive, onReady, onUnavailable }: {
-  interactive: boolean; onReady: () => void; onUnavailable: () => void;
+const treeFrameCenter = new Vector3(0, 2.48, 0);
+const treeFrameDirection = new Vector3(5.1, 1.12, 6.45).normalize();
+const treeFrameRings = [
+  { radius: 2.46, y: -0.255 },
+  { radius: 2.37, y: 0 },
+  { radius: 2.24, y: 0.56 },
+  { radius: 1.85, y: 1.5 },
+  { radius: 1.52, y: 2.25 },
+  { radius: 1.16, y: 3 },
+  { radius: 0.88, y: 3.72 },
+  { radius: 0.62, y: 4.36 },
+  { radius: 0.37, y: 4.95 },
+  { radius: 0.05, y: 5.25 },
+];
+
+function frameTree(camera: PerspectiveCamera, orbit: OrbitControls, width: number, height: number) {
+  const halfHeight = Math.tan(MathUtils.degToRad(camera.getEffectiveFOV() / 2)) * 0.94;
+  const halfWidth = halfHeight * (width / height);
+  const side = new Vector3().crossVectors(camera.up, treeFrameDirection).normalize();
+  const up = new Vector3().crossVectors(treeFrameDirection, side);
+  const point = new Vector3();
+  let distance = 0;
+
+  // Fit the tree's widest rings in each direction without treating its narrow top as a box.
+  for (const { radius, y } of treeFrameRings) {
+    for (let index = 0; index < 24; index += 1) {
+      const angle = (index * Math.PI) / 12;
+      point.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius).sub(treeFrameCenter);
+      const depth = point.dot(treeFrameDirection);
+      distance = Math.max(distance, depth + Math.abs(point.dot(side)) / halfWidth,
+        depth + Math.abs(point.dot(up)) / halfHeight);
+    }
+  }
+
+  orbit.target.copy(treeFrameCenter);
+  orbit.maxDistance = Math.max(20, distance * 1.65);
+  camera.position.copy(treeFrameCenter).addScaledVector(treeFrameDirection, distance);
+  orbit.update();
+}
+
+function SceneControls({ interactive, frameRequest, onReady, onUnavailable }: {
+  interactive: boolean; frameRequest: number; onReady: () => void; onUnavailable: () => void;
 }) {
   const { camera, gl, invalidate, size } = useThree();
   const controls = useRef<OrbitControls | null>(null);
 
   useEffect(() => {
     const orbit = new OrbitControls(camera, gl.domElement);
-    orbit.target.set(0, 2.5, 0);
+    orbit.target.copy(treeFrameCenter);
     orbit.enableDamping = false;
-    orbit.enablePan = false;
-    orbit.minDistance = 4.6;
-    orbit.maxDistance = 12.8;
+    orbit.enablePan = true;
+    orbit.screenSpacePanning = true;
+    orbit.touches.ONE = TOUCH.ROTATE;
+    orbit.touches.TWO = TOUCH.DOLLY_PAN;
+    orbit.minDistance = 2.1;
     orbit.minPolarAngle = Math.PI * 0.24;
     orbit.maxPolarAngle = Math.PI * 0.53;
     const requestFrame = () => invalidate();
@@ -282,14 +325,11 @@ function SceneControls({ interactive, onReady, onUnavailable }: {
   }, [interactive]);
 
   useEffect(() => {
-    if (size.width >= 380) return;
     const orbit = controls.current;
-    if (!orbit) return;
-    const offset = camera.position.clone().sub(orbit.target);
-    offset.setLength(Math.max(offset.length(), 9.2));
-    camera.position.copy(orbit.target).add(offset);
-    orbit.update();
-  }, [camera, size.width]);
+    if (!orbit || !(camera instanceof PerspectiveCamera) || !size.width || !size.height) return;
+    frameTree(camera, orbit, size.width, size.height);
+    invalidate();
+  }, [camera, frameRequest, invalidate, size.height, size.width]);
 
   return null;
 }
@@ -313,11 +353,12 @@ class SceneBoundary extends Component<{
   }
 }
 
-export function TreeScene({ interactive, pieces, selected, selectedPhoto, onSelect, onReady, onUnavailable }: {
+export function TreeScene({ interactive, pieces, selected, selectedPhoto, frameRequest, onSelect, onReady, onUnavailable }: {
   interactive: boolean;
   pieces: Piece[];
   selected: string;
   selectedPhoto?: HTMLImageElement;
+  frameRequest: number;
   onSelect: (id: string) => void;
   onReady: () => void;
   onUnavailable: () => void;
@@ -336,7 +377,7 @@ export function TreeScene({ interactive, pieces, selected, selectedPhoto, onSele
           occupied={pieces.some((piece) => piece.id === slot.id)} active={slot.id === selected}
           image={slot.id === selected ? selectedPhoto : undefined}
           onSelect={() => onSelect(slot.id)} />)}
-        <SceneControls interactive={interactive} onReady={onReady} onUnavailable={onUnavailable} />
+        <SceneControls interactive={interactive} frameRequest={frameRequest} onReady={onReady} onUnavailable={onUnavailable} />
       </Canvas>
     </SceneBoundary>
   </div>;
