@@ -203,11 +203,12 @@ function AccessForm({ onUnlock, error, busy, checking }: {
   </div>;
 }
 
-function PieceEditor({ selection, working, setWorking, isClosing, onSaved, onDeleted, onUnauthorized, onRefresh, onPhotoLoaded }: {
+function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending, onSaved, onDeleted, onUnauthorized, onRefresh, onPhotoLoaded }: {
   selection: Selection;
   working: EditorWork;
   setWorking: (work: EditorWork) => void;
   isClosing: () => boolean;
+  onDraftPending: (pending: boolean) => void;
   onSaved: (piece: Piece) => void;
   onDeleted: (id: string) => void;
   onUnauthorized: () => void;
@@ -246,6 +247,11 @@ function PieceEditor({ selection, working, setWorking, isClosing, onSaved, onDel
       editorRequest.current = null;
     };
   }, []);
+
+  useLayoutEffect(() => {
+    onDraftPending(Boolean(draft || removePhoto));
+    return () => onDraftPending(false);
+  }, [draft, onDraftPending, removePhoto]);
 
   useEffect(() => {
     if (draft) return () => URL.revokeObjectURL(draft.url);
@@ -494,6 +500,7 @@ export function TreeExperience() {
   const currentSession = useRef<Session>("checking");
   const sessionIdentity = useRef<string | null>(null);
   const closingSession = useRef(false);
+  const draftPending = useRef(false);
   const currentSlot = slots.find((slot) => slot.id === selected) ?? slots[0];
   const currentPiece = pieces.find((piece) => piece.id === currentSlot.id);
 
@@ -528,21 +535,34 @@ export function TreeExperience() {
   }, [updateSession]);
 
   const finishLogout = useCallback(async () => {
-    const sessionId = sessionIdentity.current ?? unidentifiedLogout;
+    const sessionId = sessionIdentity.current;
     sessionRequest.current?.abort();
     const request = new AbortController();
     sessionRequest.current = request;
     setBusy(true);
     setError("");
     try {
-      await requestJson("/api/session", { method: "DELETE", signal: request.signal });
+      if (!sessionId) {
+        if (readLogoutMarker() === unidentifiedLogout) rememberLogout(null);
+        clearSession(true);
+        return;
+      }
+      await requestJson("/api/session", {
+        method: "DELETE", headers: { "X-Tree-Session": sessionId }, signal: request.signal,
+      });
       if (request.signal.aborted) return;
-      const marker = readLogoutMarker();
-      if (marker === sessionId || marker === unidentifiedLogout) rememberLogout(null);
+      if (readLogoutMarker() === sessionId) rememberLogout(null);
       clearSession(true);
       announceLogout(logoutChannel.current, "complete", sessionId);
-    } catch {
-      if (!request.signal.aborted) setError("No pudimos cerrar la sesión. Vuelve a intentarlo.");
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (error instanceof RequestError && error.status === 409) {
+        if (readLogoutMarker() === sessionId) rememberLogout(null);
+        clearSession(true);
+        setError("La sesión cambió en otra pestaña. Ingresa la clave para volver al árbol.");
+      } else {
+        setError("No pudimos cerrar la sesión. Vuelve a intentarlo.");
+      }
     } finally {
       if (sessionRequest.current === request) sessionRequest.current = null;
       if (!request.signal.aborted) setBusy(false);
@@ -758,10 +778,14 @@ export function TreeExperience() {
 
   function select(slot: Slot) {
     if (working !== null) return;
+    if (slot.id !== selected) {
+      if (draftPending.current && !window.confirm("Tienes cambios de foto sin guardar. ¿Descartarlos y cambiar de ubicación?")) return;
+      draftPending.current = false;
+      setScenePhoto(null);
+    }
     setSelected(slot.id);
     setKind(slot.kind);
     setStatus("");
-    if (slot.id !== selected) setScenePhoto(null);
   }
 
   function chooseKind(nextKind: Slot["kind"]) {
@@ -785,6 +809,7 @@ export function TreeExperience() {
 
   const handleSceneReady = useCallback(() => setSceneReady(true), []);
   const handleSceneUnavailable = useCallback(() => setSceneUnavailable(true), []);
+  const handleDraftPending = useCallback((pending: boolean) => { draftPending.current = pending; }, []);
   const open = session === "open";
 
   if (session === "closing") {
@@ -852,6 +877,7 @@ export function TreeExperience() {
             ))}
           </select>
           <PieceEditor key={currentSlot.id} working={working} setWorking={setWorking} isClosing={isClosing}
+            onDraftPending={handleDraftPending}
             selection={{ slot: currentSlot, piece: currentPiece }} onSaved={saved}
             onDeleted={deleted} onUnauthorized={clearSession} onRefresh={(signal) => {
               signal.throwIfAborted();

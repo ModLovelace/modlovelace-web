@@ -86,10 +86,14 @@ export async function signIn(password: string, protocol: string) {
   return publicSessionId(nonce);
 }
 
-export async function signOut(protocol: string) {
+export async function signOut(expectedSessionId: string) {
   const nonce = await sessionNonce();
-  if (nonce) await removeSession(nonce);
-  await writeCookie("", protocol, 0);
+  if (!nonce) return true;
+  if (publicSessionId(nonce) !== expectedSessionId) return false;
+  await removeSession(nonce);
+  // The revoked cookie is inert. Expiring it in the response could clear a
+  // newer login from another tab while this request was in flight.
+  return true;
 }
 
 async function writeCookie(value: string, protocol: string, maxAge: number) {
