@@ -1,6 +1,6 @@
 import sharp from "sharp";
 import { failure, json, noContent, readBody, sameOrigin, storageFailure } from "../../../../lib/server/http";
-import { deletePiece, savePiece } from "../../../../lib/server/pieces";
+import { deletePiece, PieceConflict, savePiece } from "../../../../lib/server/pieces";
 import { hasTreeSession } from "../../../../lib/server/session";
 import { isSlotId } from "../../../../lib/slots";
 
@@ -8,12 +8,25 @@ type PieceContext = { params: Promise<{ id: string }> };
 
 const validFormats = new Set(["jpeg", "png", "webp", "heif", "gif"]);
 const maxPhotoBytes = 3_900_000;
+const changedPiece = "Alguien cambió esta pieza. Revisa el árbol antes de volver a guardar.";
+
+function pieceRevision(request: Request) {
+  const revision = request.headers.get("x-piece-revision");
+  if (!revision) return failure("Falta la versión de la pieza.", 428);
+  // Accept only a single strong Blob ETag, a DEV file revision, or the new-piece marker.
+  if (revision.length > 160 || !/^(?:new|"[^" ,*]+"|[0-9]+-[0-9.]+-[0-9]+)$/.test(revision)) {
+    return failure(changedPiece, 409);
+  }
+  return revision;
+}
 
 export async function PUT(request: Request, { params }: PieceContext) {
   if (!await hasTreeSession()) return failure("Ingresa la clave para abrir el árbol.", 401);
   if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
   const { id } = await params;
   if (!isSlotId(id)) return failure("Ese espacio no existe.", 404);
+  const revision = pieceRevision(request);
+  if (typeof revision !== "string") return revision;
 
   const type = request.headers.get("content-type");
   if (!type?.toLowerCase().startsWith("multipart/form-data;")) {
@@ -54,8 +67,9 @@ export async function PUT(request: Request, { params }: PieceContext) {
   }
 
   try {
-    return json({ piece: await savePiece(id, image) });
+    return json({ piece: await savePiece(id, image, revision) });
   } catch (error) {
+    if (error instanceof PieceConflict) return failure(changedPiece, 409);
     return storageFailure(error);
   }
 }
@@ -65,11 +79,14 @@ export async function DELETE(request: Request, { params }: PieceContext) {
   if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
   const { id } = await params;
   if (!isSlotId(id)) return failure("Ese espacio no existe.", 404);
+  const revision = pieceRevision(request);
+  if (typeof revision !== "string") return revision;
 
   try {
-    await deletePiece(id);
+    await deletePiece(id, revision);
     return noContent();
   } catch (error) {
+    if (error instanceof PieceConflict) return failure(changedPiece, 409);
     return storageFailure(error);
   }
 }

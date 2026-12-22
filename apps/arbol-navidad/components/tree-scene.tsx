@@ -97,11 +97,11 @@ function PineTree() {
   }, [pine, lights]);
 
   return <>
-    <mesh position={[0, 1.86, 0]}>
+    <mesh position={[0, 1.86, 0]} onClick={(event) => event.stopPropagation()}>
       <cylinderGeometry args={[0.045, 0.16, 3.72, 10]} />
       <meshStandardMaterial color="#51402d" roughness={1} />
     </mesh>
-    <mesh position={[0, 1.85, 0]}>
+    <mesh position={[0, 1.85, 0]} onClick={(event) => event.stopPropagation()}>
       <coneGeometry args={[1.33, 3.24, 9]} />
       <meshStandardMaterial color="#122d21" roughness={1} />
     </mesh>

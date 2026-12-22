@@ -1,4 +1,4 @@
-import { failure, json, noContent, readBody, requestProtocol, sameOrigin } from "../../../lib/server/http";
+import { failure, json, noContent, readBody, requestProtocol, sameOrigin, storageFailure } from "../../../lib/server/http";
 import { hasTreeSession, isAccessConfigured, signIn, signOut } from "../../../lib/server/session";
 
 export async function GET() {
@@ -19,12 +19,20 @@ export async function POST(request: Request) {
   }
 
   if (typeof input?.password !== "string") return failure("Escribe la clave del árbol.", 400);
-  if (!await signIn(input.password, requestProtocol(request))) return failure("La clave no es correcta.", 401);
-  return json({ authenticated: true });
+  try {
+    if (!await signIn(input.password, requestProtocol(request))) return failure("La clave no es correcta.", 401);
+    return json({ authenticated: true });
+  } catch (error) {
+    return storageFailure(error);
+  }
 }
 
 export async function DELETE(request: Request) {
   if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
-  await signOut(requestProtocol(request));
-  return noContent();
+  try {
+    await signOut(requestProtocol(request));
+    return noContent();
+  } catch (error) {
+    return storageFailure(error);
+  }
 }

@@ -16,6 +16,7 @@ type Slot = (typeof slots)[number];
 export type Piece = { id: string; hasPhoto: boolean; revision: string };
 type Selection = { slot: Slot; piece?: Piece };
 type Session = "checking" | "locked" | "open";
+type EditorWork = "photo" | "save" | "delete" | "refresh" | null;
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) {
@@ -42,6 +43,8 @@ function photoUrl(piece: Piece): string {
 }
 
 async function preparePhoto(file: File): Promise<Blob> {
+  const isHeic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+  const uploadLimit = 3 * 1024 * 1024;
   if (!file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp|avif)$/i.test(file.name)) {
     throw new Error("Elige un archivo de imagen.");
   }
@@ -49,27 +52,46 @@ async function preparePhoto(file: File): Promise<Blob> {
     throw new Error("Elige una foto de hasta 20 MB.");
   }
 
-  let bitmap: ImageBitmap;
+  let image: ImageBitmap | HTMLImageElement;
+  let release: () => void;
   try {
-    bitmap = await createImageBitmap(file);
+    const bitmap = await createImageBitmap(file);
+    image = bitmap;
+    release = () => bitmap.close();
   } catch {
-    if (file.size <= 3 * 1024 * 1024) return file;
-    throw new Error("Tu navegador no puede preparar esta foto. Prueba con un archivo JPEG o PNG.");
+    if (!isHeic) {
+      if (file.size <= uploadLimit) return file;
+      throw new Error("Tu navegador no puede preparar esta foto. Elige un archivo JPG, PNG o WebP.");
+    }
+
+    const src = URL.createObjectURL(file);
+    const nativeImage = new window.Image();
+    nativeImage.src = src;
+    try {
+      await nativeImage.decode();
+    } catch {
+      URL.revokeObjectURL(src);
+      throw new Error("Tu navegador no puede convertir esta foto HEIC. Elige una versión JPG, PNG o WebP.");
+    }
+    image = nativeImage;
+    release = () => URL.revokeObjectURL(src);
   }
 
   try {
-    const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, 1200 / Math.max(image.width, image.height));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("No se pudo preparar la foto. Prueba con otra imagen.");
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const optimized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.85));
-    if (!optimized) throw new Error("No se pudo preparar la foto. Prueba con otra imagen.");
-    return optimized;
+    if (optimized && optimized.size <= uploadLimit) return optimized;
+    const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (jpeg && jpeg.size <= uploadLimit) return jpeg;
+    throw new Error("No se pudo preparar la foto. Elige otra imagen JPG, PNG o WebP.");
   } finally {
-    bitmap.close();
+    release();
   }
 }
 
@@ -122,21 +144,25 @@ function AccessForm({ onUnlock, error, busy, checking }: {
   </div>;
 }
 
-function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoaded }: {
+function PieceEditor({ selection, working, setWorking, onSaved, onDeleted, onUnauthorized, onConflict, onPhotoLoaded }: {
   selection: Selection;
+  working: EditorWork;
+  setWorking: (work: EditorWork) => void;
   onSaved: (piece: Piece) => void;
   onDeleted: (id: string) => void;
   onUnauthorized: () => void;
+  onConflict: () => Promise<void>;
   onPhotoLoaded: (url: string, source: HTMLImageElement) => void;
 }) {
   const [draft, setDraft] = useState<{ file: Blob; url: string } | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
-  const [working, setWorking] = useState<"photo" | "save" | "delete" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState<"refresh" | "review" | null>(null);
   const { slot, piece } = selection;
-  const image = draft?.url || (!removePhoto && piece?.hasPhoto ? photoUrl(piece) : "");
+  const image = (conflict === null && draft?.url) || (!removePhoto && piece?.hasPhoto ? photoUrl(piece) : "");
   const isGift = slot.kind === "gift";
+  const revision = piece?.revision ?? "new";
   const editorActive = useRef(false);
 
   useEffect(() => {
@@ -149,7 +175,7 @@ function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoa
   }, [draft]);
 
   async function selectPhoto(file?: File) {
-    if (!file) return;
+    if (!file || working) return;
     setError("");
     setWorking("photo");
     try {
@@ -157,6 +183,7 @@ function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoa
       if (!editorActive.current) return;
       setDraft({ file: prepared, url: URL.createObjectURL(prepared) });
       setRemovePhoto(false);
+      if (conflict === "review") setConflict(null);
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -164,7 +191,32 @@ function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoa
     }
   }
 
+  async function refreshConflict() {
+    try {
+      await onConflict();
+      setConflict("review");
+      setError("");
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 401) onUnauthorized();
+      else setError("No pudimos cargar la versión actual. Vuelve a intentarlo.");
+    }
+  }
+
+  async function handleMutationError(error: unknown) {
+    if (error instanceof RequestError && error.status === 401) {
+      onUnauthorized();
+    } else if (error instanceof RequestError && error.status === 409) {
+      setConflict("refresh");
+      setConfirmDelete(false);
+      setRemovePhoto(false);
+      await refreshConflict();
+    } else {
+      setError(errorMessage(error));
+    }
+  }
+
   async function save() {
+    if (working || conflict === "refresh") return;
     const data = new FormData();
     if (draft) {
       data.append("photo", draft.file, draft.file instanceof File ? draft.file.name : "recuerdo.webp");
@@ -172,29 +224,53 @@ function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoa
     setWorking("save");
     setError("");
     try {
-      const body = await requestJson<{ piece: Piece }>(`/api/pieces/${slot.id}`, { method: "PUT", body: data });
+      const body = await requestJson<{ piece: Piece }>(`/api/pieces/${slot.id}`, {
+        method: "PUT", headers: { "X-Piece-Revision": revision }, body: data,
+      });
+      setDraft(null);
+      setRemovePhoto(false);
+      setConflict(null);
       onSaved(body.piece);
     } catch (error) {
-      if (error instanceof RequestError && error.status === 401) onUnauthorized();
-      else setError(errorMessage(error));
+      await handleMutationError(error);
     } finally {
       setWorking(null);
     }
   }
 
   async function remove() {
+    if (working || conflict === "refresh") return;
     setWorking("delete");
     setError("");
     try {
-      await requestJson(`/api/pieces/${slot.id}`, { method: "DELETE" });
+      await requestJson(`/api/pieces/${slot.id}`, {
+        method: "DELETE", headers: { "X-Piece-Revision": revision },
+      });
+      setDraft(null);
+      setRemovePhoto(false);
+      setConfirmDelete(false);
+      setConflict(null);
       onDeleted(slot.id);
     } catch (error) {
-      if (error instanceof RequestError && error.status === 401) onUnauthorized();
-      else setError(errorMessage(error));
+      await handleMutationError(error);
     } finally {
       setWorking(null);
     }
   }
+
+  async function retryRefresh() {
+    if (working) return;
+    setWorking("refresh");
+    setError("");
+    try {
+      await refreshConflict();
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  const awaitingRefresh = conflict === "refresh";
+  const showCurrent = conflict === "review";
 
   return <>
     <div className="editor-heading">
@@ -218,7 +294,7 @@ function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoa
       <label className="button outline-button file-button">
         <Images size={16} aria-hidden="true" />
         Elegir foto
-        <input type="file" accept="image/*,.heic,.heif" disabled={working !== null}
+        <input type="file" accept="image/*,.heic,.heif" disabled={working !== null || awaitingRefresh}
           onChange={(event) => {
             void selectPhoto(event.currentTarget.files?.[0]);
             event.currentTarget.value = "";
@@ -227,29 +303,44 @@ function PieceEditor({ selection, onSaved, onDeleted, onUnauthorized, onPhotoLoa
       <label className="button outline-button file-button">
         <Camera size={16} aria-hidden="true" />
         Tomar foto
-        <input type="file" accept="image/*" capture="environment" disabled={working !== null}
+        <input type="file" accept="image/*" capture="environment" disabled={working !== null || awaitingRefresh}
           onChange={(event) => {
             void selectPhoto(event.currentTarget.files?.[0]);
             event.currentTarget.value = "";
           }} />
       </label>
     </div>
-    {image && <button className="text-button remove-photo" type="button" onClick={() => {
+    {!conflict && image && <button className="text-button remove-photo" type="button" onClick={() => {
       if (draft) setDraft(null);
       else setRemovePhoto(true);
     }} disabled={working !== null}>{draft ? "Quitar foto seleccionada" : "Quitar foto"}</button>}
     {removePhoto && !draft && <button className="text-button remove-photo" type="button"
       onClick={() => setRemovePhoto(false)} disabled={working !== null}>Restaurar foto</button>}
     {error && <p className="form-error" role="alert">{error}</p>}
+    {awaitingRefresh && error && <button type="button" className="button outline-button"
+      onClick={() => void retryRefresh()} disabled={working !== null}>Actualizar pieza</button>}
+    {showCurrent && <div className="confirm-delete">
+      <p className="form-error" role="alert">Alguien cambió esta ubicación. Estás viendo la versión actual.</p>
+      {draft && <>
+        <p>Tu foto sigue lista. Puedes guardarla o descartarla.</p>
+        <button type="button" className="text-button" onClick={() => {
+          setDraft(null);
+          setConflict(null);
+        }} disabled={working !== null}>Descartar mi foto</button>
+      </>}
+      {!draft && <button type="button" className="text-button" onClick={() => setConflict(null)}
+        disabled={working !== null}>Revisado</button>}
+    </div>}
     <button type="button" className="button primary-button save-button" onClick={() => void save()}
-      disabled={working !== null || (!!piece && !draft && !removePhoto)}>
+      disabled={working !== null || awaitingRefresh || (showCurrent && !draft) || (!!piece && !draft && !removePhoto)}>
       {working === "photo" ? "Preparando foto…" : working === "save" ? "Guardando…" :
+        showCurrent && draft ? "Guardar mi foto" :
         piece ? "Guardar cambios" : isGift ? "Colocar regalo" : "Colgar adorno"}
     </button>
-    {piece && (confirmDelete ?
+    {piece && !conflict && (confirmDelete ?
       <div className="confirm-delete" role="group" aria-label="Confirmar eliminación">
         <p>¿Quitar {isGift ? "este regalo" : "este adorno"} del árbol{piece.hasPhoto ? " junto con su foto" : ""}?</p>
-        <button type="button" className="text-button" onClick={() => setConfirmDelete(false)}>Cancelar</button>
+        <button type="button" className="text-button" onClick={() => setConfirmDelete(false)} disabled={working !== null}>Cancelar</button>
         <button type="button" className="text-button delete-button" onClick={() => void remove()} disabled={working !== null}>
           {working === "delete" ? "Quitando…" : "Sí, quitar"}
         </button>
@@ -266,6 +357,7 @@ export function TreeExperience() {
   const [selected, setSelected] = useState(slots[0].id);
   const [kind, setKind] = useState<Slot["kind"]>("ornament");
   const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState<EditorWork>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -283,17 +375,21 @@ export function TreeExperience() {
     setScenePhoto(null);
   }, []);
 
+  const refreshPieces = useCallback(async () => {
+    const body = await requestJson<{ pieces: Piece[] }>("/api/pieces");
+    setPieces(body.pieces);
+  }, []);
+
   const loadPieces = useCallback(async () => {
     setError("");
     try {
-      const body = await requestJson<{ pieces: Piece[] }>("/api/pieces");
-      setPieces(body.pieces);
+      await refreshPieces();
       setLoaded(true);
     } catch (error) {
       if (error instanceof RequestError && error.status === 401) clearSession();
       setError(errorMessage(error));
     }
-  }, [clearSession]);
+  }, [clearSession, refreshPieces]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -342,6 +438,7 @@ export function TreeExperience() {
   }
 
   function select(slot: Slot) {
+    if (working !== null) return;
     setSelected(slot.id);
     setKind(slot.kind);
     setStatus("");
@@ -375,7 +472,7 @@ export function TreeExperience() {
     <header className="masthead">
       <a href="https://modlovelace.com" className="home-link"><span aria-hidden="true">✧</span> ModLovelace</a>
       {open && <button type="button" className="button outline-button lock-button" onClick={() => void lock()}
-        disabled={busy}>{busy ? "Cerrando…" : "Cerrar sesión"}</button>}
+        disabled={busy || working !== null}>{busy ? "Cerrando…" : "Cerrar sesión"}</button>}
     </header>
 
     <div className="tree-layout">
@@ -405,13 +502,13 @@ export function TreeExperience() {
           </div>
         ) : <>
           <div className="piece-types" role="group" aria-label="Tipo de pieza">
-            <button type="button" className="button" aria-pressed={kind === "ornament"}
+            <button type="button" className="button" aria-pressed={kind === "ornament"} disabled={working !== null}
               onClick={() => { if (kind !== "ornament") chooseKind("ornament"); }}>Adornos</button>
-            <button type="button" className="button" aria-pressed={kind === "gift"}
+            <button type="button" className="button" aria-pressed={kind === "gift"} disabled={working !== null}
               onClick={() => { if (kind !== "gift") chooseKind("gift"); }}>Regalos</button>
           </div>
           <label className="position-label" htmlFor="tree-slot">Ubicación</label>
-          <select id="tree-slot" value={currentSlot.id} onChange={(event) => {
+          <select id="tree-slot" value={currentSlot.id} disabled={working !== null} onChange={(event) => {
             const slot = slots.find((candidate) => candidate.id === event.currentTarget.value);
             if (slot) select(slot);
           }}>
@@ -421,9 +518,9 @@ export function TreeExperience() {
               </option>
             ))}
           </select>
-          <PieceEditor key={`${currentSlot.id}:${currentPiece?.revision ?? "new"}`}
+          <PieceEditor key={currentSlot.id} working={working} setWorking={setWorking}
             selection={{ slot: currentSlot, piece: currentPiece }} onSaved={saved}
-            onDeleted={deleted} onUnauthorized={clearSession}
+            onDeleted={deleted} onUnauthorized={clearSession} onConflict={refreshPieces}
             onPhotoLoaded={(url, source) => setScenePhoto({ url, source })} />
           <p className="editor-status" role="status">{status}</p>
         </>}

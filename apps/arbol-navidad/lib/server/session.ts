@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { createSession, removeSession, sessionExists } from "./session-storage";
 
-const sessionDuration = 7 * 24 * 60 * 60;
+const sessionDays = 7;
+const sessionDuration = sessionDays * 24 * 60 * 60;
 
 function signingKey() {
   const key = process.env.TREE_ACCESS_KEY;
@@ -17,27 +19,38 @@ function cookieName(secure: boolean) {
 }
 
 function signSession(key: string, session: string) {
-  return createHmac("sha256", key).update("arbol-navidad/session/v1:").update(session).digest();
+  return createHmac("sha256", key).update("arbol-navidad/session/v2:").update(session).digest();
 }
 
 export function isAccessConfigured() {
   return Boolean(signingKey());
 }
 
-export async function hasTreeSession() {
+async function sessionNonce() {
   const key = signingKey();
-  if (!key) return false;
+  if (!key) return null;
 
   const jar = await cookies();
   const secureToken = jar.get(cookieName(true))?.value;
   const session = process.env.VERCEL === "1" ? secureToken : secureToken ?? jar.get(cookieName(false))?.value;
   const parts = session?.match(/^(\d{1,12})\.([a-f0-9]{32})\.([a-f0-9]{64})$/);
-  if (!parts) return false;
+  if (!parts) return null;
 
   const [, expiry, nonce, token] = parts;
-  if (Number(expiry) <= Math.floor(Date.now() / 1000)) return false;
+  if (Number(expiry) <= Math.floor(Date.now() / 1000)) return null;
 
-  return timingSafeEqual(signSession(key, `${expiry}.${nonce}`), Buffer.from(token, "hex"));
+  return timingSafeEqual(signSession(key, `${expiry}.${nonce}`), Buffer.from(token, "hex")) ? nonce : null;
+}
+
+export async function hasTreeSession() {
+  const nonce = await sessionNonce();
+  if (!nonce) return false;
+
+  try {
+    return await sessionExists(nonce);
+  } catch {
+    return false;
+  }
 }
 
 export async function signIn(password: string, protocol: string) {
@@ -49,13 +62,17 @@ export async function signIn(password: string, protocol: string) {
   if (!timingSafeEqual(expected, provided)) return false;
 
   const expiry = Math.floor(Date.now() / 1000) + sessionDuration;
-  const session = `${expiry}.${randomBytes(16).toString("hex")}`;
+  const nonce = randomBytes(16).toString("hex");
+  const session = `${expiry}.${nonce}`;
   const token = signSession(key, session).toString("hex");
+  await createSession(nonce, sessionDays + 1);
   await writeCookie(`${session}.${token}`, protocol, sessionDuration);
   return true;
 }
 
 export async function signOut(protocol: string) {
+  const nonce = await sessionNonce();
+  if (nonce) await removeSession(nonce);
   await writeCookie("", protocol, 0);
 }
 
