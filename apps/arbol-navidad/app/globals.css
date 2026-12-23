@@ -14,6 +14,7 @@
 * { box-sizing: border-box; }
 
 html { min-width: 280px; }
+html:has(.tree-dialog[open]) { overflow: hidden; }
 
 body {
   margin: 0;
@@ -50,6 +51,11 @@ button:disabled:focus-visible { outline: none; }
   max-width: 1700px;
   margin-inline: auto;
   background: var(--night);
+}
+
+.is-open {
+  --photo-dock-height: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--photo-dock-height);
 }
 
 .masthead {
@@ -298,6 +304,22 @@ button:disabled:focus-visible { outline: none; }
 .stage-actions .stage-editor-link,
 .touch-hint { display: none; }
 
+.camera-arrows {
+  position: absolute;
+  z-index: 2;
+  top: 48%;
+  right: max(1rem, 2.1vw);
+  display: grid;
+  gap: 0.42rem;
+}
+
+.camera-arrows .button {
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  background: #14271fed;
+}
+
 @media (pointer: coarse) {
   .pointer-hint { display: none; }
   .touch-hint { display: inline; }
@@ -366,7 +388,8 @@ button:disabled:focus-visible { outline: none; }
   background: rgba(233, 192, 117, 0.10);
 }
 
-.editor select {
+.editor select,
+.quick-upload select {
   width: 100%;
   min-height: 42px;
   border: 1px solid var(--border);
@@ -376,6 +399,10 @@ button:disabled:focus-visible { outline: none; }
   font-size: 0.85rem;
   padding-inline: 0.65rem;
 }
+
+.piece-style { margin: 0 0 1rem; }
+.piece-style p { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.78rem; }
+.view-photo { margin: 0.6rem 0 0; }
 
 .editor-heading { margin: 1.55rem 0 0.8rem; }
 
@@ -498,8 +525,64 @@ button:disabled:focus-visible { outline: none; }
 .delete-button { color: #ffc0ad; }
 .editor-status { color: #b9dfb4; min-height: 1.25rem; font-size: 0.82rem; }
 
+.photo-dock {
+  position: fixed;
+  z-index: 4;
+  inset: auto 0 0;
+  height: var(--photo-dock-height);
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0.55rem max(1rem, env(safe-area-inset-right, 0px))
+    calc(0.55rem + env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--border);
+  background: #101e19f5;
+}
+
+.photo-dock .button { width: auto; min-height: 43px; padding-inline: 1.1rem; }
+
+.tree-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(940px, calc(100vw - 2rem));
+  max-height: calc(100svh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--cream);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.tree-dialog::backdrop { background: #070f0ce8; }
+.tree-dialog-panel { padding: clamp(0.8rem, 3vw, 1.3rem); }
+.tree-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; }
+.tree-dialog-heading h2 { margin: 0; font: 400 clamp(1.7rem, 5vw, 2.55rem) / 1.1 var(--heading); }
+.dialog-close { width: 42px; padding-inline: 0; }
+.tree-dialog-footer { display: flex; justify-content: center; margin-top: 0.75rem; }
+.viewer-photo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-top: 0.8rem;
+  height: min(67svh, 640px);
+  min-height: 170px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #090f0c;
+}
+.viewer-photo img { object-fit: contain; }
+.viewer-error { text-align: center; padding: 1rem; }
+.quick-upload { width: min(445px, calc(100vw - 2rem)); }
+.quick-upload .position-label { margin-top: 1rem; }
+.quick-upload .photo-actions { margin-top: 1rem; }
+
 @media (min-width: 821px) {
-  .is-open .stage { height: max(550px, calc(100svh - var(--masthead-height))); }
+  html { scrollbar-gutter: stable; }
+  .is-open .stage { height: max(480px, calc(100svh - var(--masthead-height) - var(--photo-dock-height))); }
 }
 
 @media (max-width: 820px) {
@@ -517,7 +600,7 @@ button:disabled:focus-visible { outline: none; }
   .access-content > p { margin: 1rem 0 1.55rem; }
 
   .stage { min-height: 0; height: clamp(350px, 78vw, 575px); }
-  .is-open .stage { height: max(410px, calc(100svh - var(--masthead-height))); }
+  .is-open .stage { height: max(365px, calc(100svh - var(--masthead-height) - var(--photo-dock-height))); }
   .is-open .tree-canvas { inset: 54px 12px 83px; }
   .stage::after { inset: 0.55rem; }
   .stage-heading { top: 0.9rem; left: 1.1rem; }
@@ -525,6 +608,9 @@ button:disabled:focus-visible { outline: none; }
   .stage-controls { inset: auto 0.9rem 0.9rem; }
   .stage-hint { font-size: 0.68rem; }
   .stage-actions .stage-editor-link { display: inline-flex; }
+  .camera-arrows { top: 44%; right: 0.75rem; }
+  .photo-dock { justify-content: center; }
+  .photo-dock .button { width: min(100%, 520px); }
   .editor { border-left: 0; border-top: 1px solid var(--border); }
   .photo-preview { max-height: 280px; }
 }

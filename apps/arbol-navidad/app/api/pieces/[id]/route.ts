@@ -1,8 +1,9 @@
 import sharp from "sharp";
 import { failure, json, noContent, readBody, sameOrigin, storageFailure } from "../../../../lib/server/http";
 import { deletePiece, PieceConflict, savePiece } from "../../../../lib/server/pieces";
-import { requireTreeSession } from "../../../../lib/server/session";
-import { isSlotId } from "../../../../lib/slots";
+import { currentSessionId } from "../../../../lib/server/session";
+import { isPieceStyle } from "../../../../lib/piece-styles";
+import { isSlotId, slots } from "../../../../lib/slots";
 
 type PieceContext = { params: Promise<{ id: string }> };
 
@@ -20,12 +21,27 @@ function pieceRevision(request: Request) {
   return revision;
 }
 
+async function authorizeMutation(request: Request) {
+  try {
+    const currentSession = await currentSessionId();
+    if (!currentSession) return failure("Ingresa la clave para abrir el árbol.", 401);
+    if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
+    const expectedSession = request.headers.get("x-tree-session");
+    if (expectedSession !== null && expectedSession !== currentSession) {
+      return failure("La sesión cambió en otra pestaña. Actualiza el árbol.", 409);
+    }
+    return null;
+  } catch (error) {
+    return storageFailure(error);
+  }
+}
+
 export async function PUT(request: Request, { params }: PieceContext) {
-  const denied = await requireTreeSession();
+  const denied = await authorizeMutation(request);
   if (denied) return denied;
-  if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
   const { id } = await params;
-  if (!isSlotId(id)) return failure("Ese espacio no existe.", 404);
+  const slot = slots.find((candidate) => candidate.id === id);
+  if (!slot) return failure("Ese espacio no existe.", 404);
   const revision = pieceRevision(request);
   if (typeof revision !== "string") return revision;
 
@@ -50,7 +66,21 @@ export async function PUT(request: Request, { params }: PieceContext) {
   }
   if (photo && photo.size > maxPhotoBytes) return failure("La foto es demasiado grande.", 413);
 
-  let image: Buffer | null = null;
+  const styles = form.getAll("style");
+  const style = styles[0];
+  if (styles.length > 1 || (style !== undefined && !isPieceStyle(slot.kind, style))) {
+    return failure("Ese estilo no corresponde a esta pieza.", 400);
+  }
+
+  const photoActions = form.getAll("removePhoto");
+  const removePhoto = photoActions[0];
+  if (photoActions.length > 1 || (removePhoto !== undefined && removePhoto !== "true" && removePhoto !== "false")) {
+    return failure("La acción sobre la foto no es válida.", 400);
+  }
+  if (photo && removePhoto === "true") return failure("Elige si quieres cambiar o quitar la foto.", 400);
+
+  // An empty legacy form removes the photo. A style-only edit keeps the same bytes.
+  let image: Buffer | null | undefined = style === undefined || removePhoto === "true" ? null : undefined;
   if (photo) {
     try {
       const pipeline = sharp(Buffer.from(await photo.arrayBuffer()), { limitInputPixels: 60_000_000 });
@@ -68,7 +98,7 @@ export async function PUT(request: Request, { params }: PieceContext) {
   }
 
   try {
-    return json({ piece: await savePiece(id, image, revision) });
+    return json({ piece: await savePiece(slot, { style, image }, revision) });
   } catch (error) {
     if (error instanceof PieceConflict) return failure(changedPiece, 409);
     return storageFailure(error);
@@ -76,9 +106,8 @@ export async function PUT(request: Request, { params }: PieceContext) {
 }
 
 export async function DELETE(request: Request, { params }: PieceContext) {
-  const denied = await requireTreeSession();
+  const denied = await authorizeMutation(request);
   if (denied) return denied;
-  if (!sameOrigin(request)) return failure("La solicitud debe venir desde esta página.", 403);
   const { id } = await params;
   if (!isSlotId(id)) return failure("Ese espacio no existe.", 404);
   const revision = pieceRevision(request);

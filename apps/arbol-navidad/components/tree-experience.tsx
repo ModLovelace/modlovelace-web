@@ -2,9 +2,11 @@
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { ArrowDown, ArrowRight, Camera, Images, Maximize } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { ArrowDown, ArrowRight, ArrowUp, Camera, Images, Maximize, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { defaultPieceStyle, isPieceStyle, styleOptions } from "../lib/piece-styles";
+import type { PieceStyle } from "../lib/piece-styles";
 import { slots } from "../lib/slots";
 
 const Scene = dynamic(() => import("./tree-scene").then((module) => module.TreeScene), {
@@ -13,8 +15,10 @@ const Scene = dynamic(() => import("./tree-scene").then((module) => module.TreeS
 });
 
 type Slot = (typeof slots)[number];
-export type Piece = { id: string; hasPhoto: boolean; revision: string };
+export type Piece = { id: string; hasPhoto: boolean; revision: string; style: PieceStyle };
 type Selection = { slot: Slot; piece?: Piece };
+type PhotoSelection = { slot: Slot; piece: Piece };
+type QueuedPhoto = { id: string; file: File };
 type Session = "checking" | "locked" | "open" | "closing";
 type SessionResponse = { authenticated: true; sessionId: string } | { authenticated: false };
 type EditorWork = "photo" | "save" | "delete" | "refresh" | null;
@@ -203,11 +207,106 @@ function AccessForm({ onUnlock, error, busy, checking }: {
   </div>;
 }
 
-function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending, onSaved, onDeleted, onUnauthorized, onRefresh, onPhotoLoaded }: {
+function PhotoInputs({ disabled, onFile, galleryLabel = "Elegir foto" }: {
+  disabled?: boolean; onFile: (file: File) => void; galleryLabel?: string;
+}) {
+  return <div className="photo-actions">
+    <label className="button outline-button file-button">
+      <Images size={16} aria-hidden="true" /> {galleryLabel}
+      <input type="file" accept="image/*,.heic,.heif" disabled={disabled}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) onFile(file);
+          event.currentTarget.value = "";
+        }} />
+    </label>
+    <label className="button outline-button file-button">
+      <Camera size={16} aria-hidden="true" /> Tomar foto
+      <input type="file" accept="image/*" capture="environment" disabled={disabled}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) onFile(file);
+          event.currentTarget.value = "";
+        }} />
+    </label>
+  </div>;
+}
+
+function TreeDialog({ title, className = "", onDismiss, children }: {
+  title: string; className?: string; onDismiss: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, []);
+  return <dialog ref={ref} className={`tree-dialog ${className}`} aria-labelledby="tree-dialog-title"
+    onCancel={(event) => { event.preventDefault(); onDismiss(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) onDismiss(); }}>
+    <div className="tree-dialog-panel">
+      <header className="tree-dialog-heading">
+        <h2 id="tree-dialog-title">{title}</h2>
+        <button type="button" className="button outline-button dialog-close" onClick={onDismiss} aria-label="Cerrar">
+          <X size={19} aria-hidden="true" />
+        </button>
+      </header>
+      {children}
+    </div>
+  </dialog>;
+}
+
+function PhotoViewer({ slot, piece, onDismiss }: PhotoSelection & { onDismiss: () => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const src = attempt ? `${photoUrl(piece)}&retry=${attempt}` : photoUrl(piece);
+  return <TreeDialog title={slot.label} className="photo-viewer" onDismiss={onDismiss}>
+    <div className="viewer-photo">
+      {failed ? <div className="viewer-error">
+        <p role="alert">No pudimos abrir esta foto.</p>
+        <button type="button" className="button outline-button" onClick={() => {
+          setFailed(false);
+          setAttempt((current) => current + 1);
+        }}>Reintentar</button>
+      </div> : <Image key={src} src={src} alt={`Foto de ${slot.label.toLowerCase()}`} fill
+        sizes="(max-width: 760px) 94vw, 900px" loading="eager" unoptimized onError={() => setFailed(true)} />}
+    </div>
+    <footer className="tree-dialog-footer">
+      <button type="button" className="button outline-button" onClick={onDismiss}>Volver al árbol</button>
+    </footer>
+  </TreeDialog>;
+}
+
+function QuickUpload({ initialSlot, pieces, onFile, onDismiss }: {
+  initialSlot: Slot; pieces: Piece[]; onFile: (slot: Slot, file: File) => void; onDismiss: () => void;
+}) {
+  const [id, setId] = useState(initialSlot.id);
+  const ornaments = slots.filter((slot) => slot.kind === "ornament");
+  return <TreeDialog title="Subir foto" className="quick-upload" onDismiss={onDismiss}>
+    <label className="position-label" htmlFor="upload-ornament">Adorno</label>
+    <select id="upload-ornament" value={id} onChange={(event) => setId(event.currentTarget.value)}>
+      {ornaments.map((slot) => <option key={slot.id} value={slot.id}>
+        {slot.label}{pieces.some((piece) => piece.id === slot.id && piece.hasPhoto) ? " · con foto" : ""}
+      </option>)}
+    </select>
+    <PhotoInputs galleryLabel="Elegir de galería" onFile={(file) => {
+      const slot = ornaments.find((candidate) => candidate.id === id);
+      if (slot) onFile(slot, file);
+    }} />
+  </TreeDialog>;
+}
+
+function PieceEditor({ selection, working, setWorking, isClosing, getSessionId, queuedPhoto, onConsumePhoto, onOpenPhoto,
+  onDraftPending, onSaved, onDeleted, onUnauthorized, onRefresh, onPhotoLoaded }: {
   selection: Selection;
   working: EditorWork;
   setWorking: (work: EditorWork) => void;
   isClosing: () => boolean;
+  getSessionId: () => string | null;
+  queuedPhoto?: File;
+  onConsumePhoto: () => void;
+  onOpenPhoto: (selection: PhotoSelection) => void;
   onDraftPending: (pending: boolean) => void;
   onSaved: (piece: Piece) => void;
   onDeleted: (id: string) => void;
@@ -217,6 +316,7 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
 }) {
   const [draft, setDraft] = useState<{ file: Blob; url: string } | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
+  const [styleDraft, setStyleDraft] = useState<PieceStyle | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState<"refresh" | "review" | null>(null);
@@ -224,8 +324,10 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
   const [loadedPhoto, setLoadedPhoto] = useState("");
   const [failedPhoto, setFailedPhoto] = useState("");
   const { slot, piece } = selection;
+  const savedStyle = piece?.style ?? defaultPieceStyle(slot.kind);
+  const style = styleDraft ?? savedStyle;
+  const styleChanged = style !== savedStyle;
   const isGift = slot.kind === "gift";
-  const revision = piece?.revision ?? "new";
   const awaitingRefresh = conflict === "refresh";
   const showCurrent = conflict === "review";
   const savedPhoto = piece?.hasPhoto ? photoUrl(piece) : "";
@@ -235,6 +337,7 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
   const image = showSavedPhoto ? savedPhotoSrc : (!separateDraft && draft?.url) || "";
   const photoFailed = showSavedPhoto && failedPhoto === savedPhotoSrc;
   const currentPhotoVisible = !piece?.hasPhoto || (showSavedPhoto && !photoFailed && loadedPhoto === savedPhotoSrc);
+  const photoNeedsReview = Boolean(draft || removePhoto) && !currentPhotoVisible;
   const waitingForPhoto = showSavedPhoto && !photoFailed && loadedPhoto !== savedPhotoSrc;
   const editorActive = useRef(false);
   const editorRequest = useRef<AbortController | null>(null);
@@ -249,9 +352,9 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
   }, []);
 
   useLayoutEffect(() => {
-    onDraftPending(Boolean(draft || removePhoto));
+    onDraftPending(Boolean(draft || removePhoto || styleChanged));
     return () => onDraftPending(false);
-  }, [draft, onDraftPending, removePhoto]);
+  }, [draft, onDraftPending, removePhoto, styleChanged]);
 
   useEffect(() => {
     if (draft) return () => URL.revokeObjectURL(draft.url);
@@ -277,6 +380,14 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
     setWorking(null);
   }
 
+  function mutationHeaders() {
+    const sessionId = getSessionId();
+    return {
+      "X-Piece-Revision": piece?.revision ?? "new",
+      ...(sessionId ? { "X-Tree-Session": sessionId } : {}),
+    };
+  }
+
   async function selectPhoto(file?: File) {
     if (!file) return;
     const request = startOperation("photo");
@@ -292,6 +403,16 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
       finishOperation(request);
     }
   }
+
+  const prepareQueuedPhoto = useEffectEvent((file: File) => {
+    onConsumePhoto();
+    void selectPhoto(file);
+  });
+  useEffect(() => {
+    if (!queuedPhoto) return;
+    const task = window.setTimeout(() => prepareQueuedPhoto(queuedPhoto), 0);
+    return () => window.clearTimeout(task);
+  }, [queuedPhoto]);
 
   async function refreshCurrentPiece(afterConflict: boolean, request: AbortController) {
     try {
@@ -322,20 +443,23 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
   }
 
   async function save() {
-    if (awaitingRefresh || !currentPhotoVisible) return;
+    if (awaitingRefresh || photoNeedsReview) return;
     const request = startOperation("save");
     if (!request) return;
     const data = new FormData();
+    data.append("style", style);
     if (draft) {
       data.append("photo", draft.file, draft.file instanceof File ? draft.file.name : "recuerdo.webp");
     }
+    if (removePhoto && !draft) data.append("removePhoto", "true");
     try {
       const body = await requestJson<{ piece: Piece }>(`/api/pieces/${slot.id}`, {
-        method: "PUT", headers: { "X-Piece-Revision": revision }, body: data, signal: request.signal,
+        method: "PUT", headers: mutationHeaders(), body: data, signal: request.signal,
       });
       if (!isCurrent(request)) return;
       setDraft(null);
       setRemovePhoto(false);
+      setStyleDraft(null);
       setConflict(null);
       onSaved(body.piece);
     } catch (error) {
@@ -351,11 +475,12 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
     if (!request) return;
     try {
       await requestJson(`/api/pieces/${slot.id}`, {
-        method: "DELETE", headers: { "X-Piece-Revision": revision }, signal: request.signal,
+        method: "DELETE", headers: mutationHeaders(), signal: request.signal,
       });
       if (!isCurrent(request)) return;
       setDraft(null);
       setRemovePhoto(false);
+      setStyleDraft(null);
       setConfirmDelete(false);
       setConflict(null);
       onDeleted(slot.id);
@@ -381,6 +506,18 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
       <span className="panel-kicker">{isGift ? "Al pie del árbol" : "Entre las ramas"}</span>
       <h2>{slot.label}</h2>
     </div>
+    <div className="piece-style">
+      <label className="position-label" htmlFor="piece-style">Estilo</label>
+      <select id="piece-style" value={style} disabled={working !== null || awaitingRefresh}
+        onChange={(event) => {
+          const nextStyle = event.currentTarget.value;
+          if (isPieceStyle(slot.kind, nextStyle)) setStyleDraft(nextStyle === savedStyle ? null : nextStyle);
+        }}>
+        {styleOptions[slot.kind].map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select>
+      {piece && styleChanged &&
+        <p>Guardado: {styleOptions[slot.kind].find((option) => option.id === savedStyle)?.label}</p>}
+    </div>
     {separateDraft && showSavedPhoto && <span className="position-label">Foto guardada</span>}
     <div className="photo-preview" data-kind={slot.kind} style={{ "--piece-color": slot.color } as React.CSSProperties}>
       {image && !photoFailed ? <Image key={image} src={image} alt={`Foto de ${slot.label.toLowerCase()}`} fill
@@ -403,32 +540,17 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
             piece ? "Espacio para una foto" : "Agrega una foto si quieres"}
         </span>}
     </div>
+    {piece?.hasPhoto && !awaitingRefresh && <button type="button" className="button outline-button view-photo"
+      onClick={() => onOpenPhoto({ slot, piece })} disabled={working !== null}>
+      <Maximize size={16} aria-hidden="true" /> Ver foto
+    </button>}
     {separateDraft && draft && <div className="draft-photo">
       <span className="position-label">Tu foto pendiente</span>
       <div className="photo-preview">
         <Image key={draft.url} src={draft.url} alt="Vista previa de tu foto pendiente" fill sizes="145px" unoptimized />
       </div>
     </div>}
-    <div className="photo-actions">
-      <label className="button outline-button file-button">
-        <Images size={16} aria-hidden="true" />
-        Elegir foto
-        <input type="file" accept="image/*,.heic,.heif" disabled={working !== null || awaitingRefresh}
-          onChange={(event) => {
-            void selectPhoto(event.currentTarget.files?.[0]);
-            event.currentTarget.value = "";
-          }} />
-      </label>
-      <label className="button outline-button file-button">
-        <Camera size={16} aria-hidden="true" />
-        Tomar foto
-        <input type="file" accept="image/*" capture="environment" disabled={working !== null || awaitingRefresh}
-          onChange={(event) => {
-            void selectPhoto(event.currentTarget.files?.[0]);
-            event.currentTarget.value = "";
-          }} />
-      </label>
-    </div>
+    <PhotoInputs disabled={working !== null || awaitingRefresh} onFile={(file) => void selectPhoto(file)} />
     {!conflict && (draft || (showSavedPhoto && !removePhoto)) &&
       <button className="text-button remove-photo" type="button" onClick={() => {
         if (draft) setDraft(null);
@@ -456,11 +578,11 @@ function PieceEditor({ selection, working, setWorking, isClosing, onDraftPending
         }} disabled={working !== null}>Descartar mi foto</button>
       </>}
       {!draft && <button type="button" className="text-button" onClick={() => setConflict(null)}
-        disabled={working !== null || !currentPhotoVisible}>Revisado</button>}
+        disabled={working !== null || (!currentPhotoVisible && !styleChanged)}>Revisado</button>}
     </div>}
     <button type="button" className="button primary-button save-button" onClick={() => void save()}
-      disabled={working !== null || awaitingRefresh || !currentPhotoVisible || (showCurrent && !draft) ||
-        (!!piece && !draft && !removePhoto)}>
+      disabled={working !== null || awaitingRefresh || photoNeedsReview || (showCurrent && !draft) ||
+        (!!piece && !draft && !removePhoto && !styleChanged)}>
       {working === "photo" ? "Preparando foto…" : working === "save" ? "Guardando…" :
         showCurrent && draft ? "Guardar mi foto" :
         piece ? "Guardar cambios" : isGift ? "Colocar regalo" : "Colgar adorno"}
@@ -493,7 +615,12 @@ export function TreeExperience() {
   const [sceneReady, setSceneReady] = useState(false);
   const [sceneUnavailable, setSceneUnavailable] = useState(false);
   const [frameRequest, setFrameRequest] = useState(0);
+  const [cameraMove, setCameraMove] = useState<{ direction: "up" | "down"; nonce: number }>();
   const [scenePhoto, setScenePhoto] = useState<{ url: string; source: HTMLImageElement } | null>(null);
+  const [viewer, setViewer] = useState<PhotoSelection | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [queuedPhoto, setQueuedPhoto] = useState<QueuedPhoto | null>(null);
+  const editor = useRef<HTMLElement>(null);
   const sessionRequest = useRef<AbortController | null>(null);
   const piecesRequest = useRef<AbortController | null>(null);
   const sessionCheck = useRef<AbortController | null>(null);
@@ -524,6 +651,9 @@ export function TreeExperience() {
     setWorking(null);
     setStatus("");
     setScenePhoto(null);
+    setViewer(null);
+    setUploadOpen(false);
+    setQueuedPhoto(null);
   }, [isClosing, updateSession]);
 
   const enterClosing = useCallback((marker: string = unidentifiedLogout) => {
@@ -533,6 +663,9 @@ export function TreeExperience() {
     piecesRequest.current?.abort();
     updateSession("closing");
     setScenePhoto(null);
+    setViewer(null);
+    setUploadOpen(false);
+    setQueuedPhoto(null);
   }, [updateSession]);
 
   const finishLogout = useCallback(async () => {
@@ -778,15 +911,50 @@ export function TreeExperience() {
   }
 
   function select(slot: Slot) {
-    if (working !== null) return;
+    if (working !== null) return false;
     if (slot.id !== selected) {
-      if (draftPending.current && !window.confirm("Tienes cambios de foto sin guardar. ¿Descartarlos y cambiar de ubicación?")) return;
+      if (draftPending.current && !window.confirm("Tienes cambios sin guardar. ¿Descartarlos y cambiar de ubicación?")) return false;
       draftPending.current = false;
       setScenePhoto(null);
     }
     setSelected(slot.id);
     setKind(slot.kind);
     setStatus("");
+    return true;
+  }
+
+  function focusEditor(scroll: boolean) {
+    window.requestAnimationFrame(() => {
+      const panel = editor.current;
+      if (!panel) return;
+      if (scroll) panel.scrollIntoView({ block: "start" });
+      panel.focus({ preventScroll: true });
+    });
+  }
+
+  function selectFromScene(id: string) {
+    const slot = slots.find((item) => item.id === id);
+    if (!slot || working || isClosing()) return;
+    const piece = pieces.find((item) => item.id === id);
+    if (piece?.hasPhoto) {
+      setViewer({ slot, piece });
+    } else if (select(slot)) {
+      focusEditor(window.matchMedia("(max-width: 820px)").matches);
+    }
+  }
+
+  function acceptUpload(slot: Slot, file: File) {
+    if (isClosing()) return;
+    if (slot.id === selected && draftPending.current &&
+        !window.confirm("Tienes cambios sin guardar. ¿Usar la foto elegida?")) return;
+    if (!select(slot)) return;
+    setQueuedPhoto({ id: slot.id, file });
+    setUploadOpen(false);
+    focusEditor(true);
+  }
+
+  function moveCamera(direction: "up" | "down") {
+    setCameraMove((current) => ({ direction, nonce: (current?.nonce ?? 0) + 1 }));
   }
 
   function chooseKind(nextKind: Slot["kind"]) {
@@ -811,7 +979,11 @@ export function TreeExperience() {
   const handleSceneReady = useCallback(() => setSceneReady(true), []);
   const handleSceneUnavailable = useCallback(() => setSceneUnavailable(true), []);
   const handleDraftPending = useCallback((pending: boolean) => { draftPending.current = pending; }, []);
+  const consumeQueuedPhoto = useCallback(() => setQueuedPhoto(null), []);
+  const getSessionId = useCallback(() => sessionIdentity.current, []);
   const open = session === "open";
+  const preferredOrnament = currentSlot.kind === "ornament" ? currentSlot :
+    slots.find((slot) => slot.kind === "ornament" && !pieces.some((piece) => piece.id === slot.id)) ?? slots[0];
 
   if (session === "closing") {
     return <main className="experience closing-view">
@@ -842,12 +1014,9 @@ export function TreeExperience() {
         {open && <div className="stage-heading"><h1>El árbol de <em>Navidad.</em></h1></div>}
         {session !== "checking" && (!sceneUnavailable ?
           <Scene interactive={open && loaded} pieces={pieces} selected={selected}
-            frameRequest={frameRequest}
+            frameRequest={frameRequest} cameraMove={cameraMove}
             selectedPhoto={currentPiece?.hasPhoto && scenePhoto?.url === photoUrl(currentPiece) ? scenePhoto.source : undefined}
-            onSelect={(id) => {
-              const slot = slots.find((item) => item.id === id);
-              if (slot) select(slot);
-            }}
+            onSelect={selectFromScene}
             onReady={handleSceneReady} onUnavailable={handleSceneUnavailable} /> : <SceneFallback />)}
         {open && <div className="stage-controls">
           {sceneReady && !sceneUnavailable && <p className="stage-hint">
@@ -864,9 +1033,16 @@ export function TreeExperience() {
             </a>
           </div>
         </div>}
+        {open && loaded && sceneReady && !sceneUnavailable &&
+          <div className="camera-arrows" role="group" aria-label="Recorrer el árbol">
+            <button type="button" className="button outline-button" aria-label="Subir por el árbol"
+              title="Subir por el árbol" onClick={() => moveCamera("up")}><ArrowUp size={19} aria-hidden="true" /></button>
+            <button type="button" className="button outline-button" aria-label="Bajar por el árbol"
+              title="Bajar por el árbol" onClick={() => moveCamera("down")}><ArrowDown size={19} aria-hidden="true" /></button>
+          </div>}
       </section>
 
-      {open && <aside id="decoracion-arbol" className="editor" aria-label="Decoración del árbol" tabIndex={-1}>
+      {open && <aside ref={editor} id="decoracion-arbol" className="editor" aria-label="Decoración del árbol" tabIndex={-1}>
         {error && <p className="form-error" role="alert">{error}</p>}
         {!loaded ? (
           <div className="editor-heading">
@@ -892,6 +1068,8 @@ export function TreeExperience() {
             ))}
           </select>
           <PieceEditor key={currentSlot.id} working={working} setWorking={setWorking} isClosing={isClosing}
+            getSessionId={getSessionId} queuedPhoto={queuedPhoto?.id === currentSlot.id ? queuedPhoto.file : undefined}
+            onConsumePhoto={consumeQueuedPhoto} onOpenPhoto={setViewer}
             onDraftPending={handleDraftPending}
             selection={{ slot: currentSlot, piece: currentPiece }} onSaved={saved}
             onDeleted={deleted} onUnauthorized={clearSession} onRefresh={(signal) => {
@@ -904,5 +1082,12 @@ export function TreeExperience() {
         </>}
       </aside>}
     </div>
+    {open && <div className="photo-dock">
+      <button type="button" className="button primary-button" disabled={!loaded || working !== null}
+        onClick={() => setUploadOpen(true)}><Upload size={17} aria-hidden="true" /> Subir foto</button>
+    </div>}
+    {open && viewer && <PhotoViewer key={viewer.piece.id} {...viewer} onDismiss={() => setViewer(null)} />}
+    {open && uploadOpen && <QuickUpload initialSlot={preferredOrnament} pieces={pieces}
+      onFile={acceptUpload} onDismiss={() => setUploadOpen(false)} />}
   </main>;
 }
