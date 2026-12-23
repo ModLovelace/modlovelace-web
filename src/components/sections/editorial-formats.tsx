@@ -102,7 +102,7 @@ export function EditorialFormats() {
                 "Hola Enrique, me gustaría agendar la primera conversación gratuita de 20 minutos sobre..."
               )
             }
-            className="inline-flex items-center gap-3 px-4 py-3 border border-[var(--emerald)] bg-[var(--background)] hover:bg-[var(--emerald)] text-[var(--foreground)] hover:text-white text-[11px] font-mono uppercase tracking-[0.14em] transition-colors cursor-pointer shrink-0 group"
+            className="inline-flex items-center gap-3 px-4 py-3 border border-[var(--emerald)] bg-[var(--background)] hover:bg-[var(--emerald-solid)] hover:border-[var(--emerald-solid)] text-[var(--foreground)] hover:text-white text-[11px] font-mono uppercase tracking-[0.14em] transition-colors cursor-pointer shrink-0 group"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--emerald)] group-hover:bg-white transition-colors" />
             <span>Primera conversación · Gratis (20 min)</span>

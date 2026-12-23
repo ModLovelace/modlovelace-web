@@ -10,6 +10,7 @@ const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_SUBMISSIONS_PER_WINDOW = 3;
 const GENERAL_WINDOW_MS = 60 * 1000; // 1 minute
 const MAX_ATTEMPTS_PER_MINUTE = 8; // Anti brute-force / flood
+const MAX_TOKEN_REQUESTS_PER_MINUTE = 20; // Anti token endpoint abuse
 const DUPLICATE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 2000;
 
@@ -23,6 +24,7 @@ interface FormToken {
 const usedNonces = new Map<string, number>();
 const ipSubmissions = new Map<string, number[]>();
 const ipAttempts = new Map<string, number[]>();
+const ipTokenRequests = new Map<string, number[]>();
 const recentPayloads = new Map<string, number>();
 
 let ephemeralFallbackSecret: string | null = null;
@@ -45,7 +47,39 @@ function getHmacSecret(): string {
   return ephemeralFallbackSecret;
 }
 
+const ALLOWED_PROD_HOSTS = new Set([
+  "modlovelace.com",
+  "www.modlovelace.com",
+  "lab.modlovelace.com",
+]);
+
+const ALLOWED_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "lab.localhost"]);
+
+const ALLOWED_FETCH_SITES = new Set(["same-origin", "same-site", "none"]);
+
+function isLocalRuntime(): boolean {
+  return (
+    process.env.NODE_ENV !== "production" ||
+    process.env.CONTACT_DRY_RUN === "1"
+  );
+}
+
 function getClientIp(request: Request): string {
+  const trustEdgeHeaders =
+    process.env.VERCEL === "1" ||
+    (process.env.NODE_ENV === "production" &&
+      process.env.CONTACT_DRY_RUN !== "1");
+
+  if (trustEdgeHeaders) {
+    const realIp = request.headers.get("x-real-ip")?.trim();
+    if (realIp) return realIp.slice(0, 64);
+    const vercelXff = request.headers.get("x-vercel-forwarded-for");
+    if (vercelXff) {
+      const first = vercelXff.split(",")[0]?.trim();
+      if (first) return first.slice(0, 64);
+    }
+  }
+
   const xff = request.headers.get("x-forwarded-for");
   if (xff) {
     const first = xff.split(",")[0]?.trim();
@@ -54,6 +88,28 @@ function getClientIp(request: Request): string {
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp.slice(0, 64);
   return "local";
+}
+
+function baseSecurityHeaders(): Record<string, string> {
+  return {
+    "Cache-Control": "no-store, max-age=0",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    Vary: "Origin, Sec-Fetch-Site",
+  };
+}
+
+function jsonResponse(
+  body: unknown,
+  init: { status?: number; headers?: Record<string, string> } = {}
+) {
+  return NextResponse.json(body, {
+    status: init.status ?? 200,
+    headers: {
+      ...baseSecurityHeaders(),
+      ...(init.headers || {}),
+    },
+  });
 }
 
 function signToken(issuedAt: number, nonce: string, ipKey: string): string {
@@ -117,34 +173,70 @@ function escapeHtml(str: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function isAllowedOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true; // Some non-browser same-origin clients omit Origin
+function isAllowedFetchSite(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (!site) return true;
+  return ALLOWED_FETCH_SITES.has(site);
+}
+
+function isAllowedCandidateUrl(
+  rawUrl: string,
+  request: Request
+): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.toLowerCase() === "null") return false;
   try {
-    const parsed = new URL(origin);
-    const originHost = parsed.hostname.toLowerCase();
+    const parsed = new URL(trimmed);
+    const candidateHost = parsed.hostname.toLowerCase();
+
+    if (parsed.protocol === "https:" && ALLOWED_PROD_HOSTS.has(candidateHost)) {
+      return true;
+    }
+
     if (
-      originHost === "localhost" ||
-      originHost === "127.0.0.1" ||
-      originHost.endsWith(".localhost")
+      process.env.VERCEL_ENV === "preview" &&
+      parsed.protocol === "https:" &&
+      candidateHost.endsWith(".vercel.app")
+    ) {
+      const requestHost = (request.headers.get("host") || "")
+        .toLowerCase()
+        .split(":")[0];
+      if (requestHost && candidateHost === requestHost) {
+        return true;
+      }
+    }
+
+    if (
+      isLocalRuntime() &&
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      ALLOWED_LOCAL_HOSTS.has(candidateHost)
     ) {
       return true;
     }
-    if (
-      originHost === "modlovelace.com" ||
-      originHost.endsWith(".modlovelace.com")
-    ) {
-      return true;
-    }
-    const hostHeader = (request.headers.get("host") || "").toLowerCase();
-    const requestHost = hostHeader.split(":")[0];
-    if (requestHost && originHost === requestHost) {
-      return true;
-    }
+
     return false;
   } catch {
     return false;
   }
+}
+
+function isAllowedOrigin(
+  request: Request,
+  requireHeaderOnPost: boolean
+): boolean {
+  if (!isAllowedFetchSite(request)) return false;
+
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    return isAllowedCandidateUrl(origin, request);
+  }
+
+  const referer = request.headers.get("referer");
+  if (referer !== null) {
+    return isAllowedCandidateUrl(referer, request);
+  }
+
+  return !requireHeaderOnPost;
 }
 
 const SPAM_KEYWORD_REGEX =
@@ -174,20 +266,49 @@ function checkSpamHeuristics(combined: string): string | null {
 }
 
 export async function GET(request: Request) {
+  const now = Date.now();
   const ipKey = getClientIp(request);
-  const issuedAt = Date.now();
+
+  if (!isAllowedOrigin(request, false)) {
+    return jsonResponse(
+      {
+        success: false,
+        code: "ORIGIN_BLOCKED",
+        message: "Origen de solicitud no autorizado.",
+      },
+      { status: 403 }
+    );
+  }
+
+  pruneHistory(ipTokenRequests, GENERAL_WINDOW_MS, now);
+  const tokenReqs = ipTokenRequests.get(ipKey) || [];
+  if (tokenReqs.length >= MAX_TOKEN_REQUESTS_PER_MINUTE) {
+    const retryAfter = Math.max(
+      1,
+      Math.ceil((GENERAL_WINDOW_MS - (now - tokenReqs[0])) / 1000)
+    );
+    return jsonResponse(
+      {
+        success: false,
+        code: "TOKEN_RATE_LIMIT",
+        message: "Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(retryAfter) },
+      }
+    );
+  }
+  tokenReqs.push(now);
+  ipTokenRequests.set(ipKey, tokenReqs);
+
+  const issuedAt = now;
   const nonce = crypto.randomBytes(12).toString("hex");
   const sig = signToken(issuedAt, nonce, ipKey);
 
-  return NextResponse.json(
+  return jsonResponse(
     { token: { issuedAt, nonce, sig } satisfies FormToken },
-    {
-      status: 200,
-      headers: {
-        "Cache-Control": "no-store, max-age=0",
-        "X-Content-Type-Options": "nosniff",
-      },
-    }
+    { status: 200 }
   );
 }
 
@@ -196,9 +317,9 @@ export async function POST(request: Request) {
   const ipKey = getClientIp(request);
 
   try {
-    // Capa 1: Cabeceras, Origin y tamaño del payload
-    if (!isAllowedOrigin(request)) {
-      return NextResponse.json(
+    // Capa 1: Fetch Metadata, Origin/Referer estricto, Content-Type y tamaño
+    if (!isAllowedOrigin(request, true)) {
+      return jsonResponse(
         {
           success: false,
           code: "ORIGIN_BLOCKED",
@@ -210,7 +331,7 @@ export async function POST(request: Request) {
 
     const contentType = request.headers.get("content-type") || "";
     if (!contentType.toLowerCase().includes("application/json")) {
-      return NextResponse.json(
+      return jsonResponse(
         {
           success: false,
           code: "UNSUPPORTED_MEDIA",
@@ -222,7 +343,7 @@ export async function POST(request: Request) {
 
     const rawBody = await request.text();
     if (rawBody.length > MAX_BODY_BYTES) {
-      return NextResponse.json(
+      return jsonResponse(
         {
           success: false,
           code: "PAYLOAD_TOO_LARGE",
@@ -240,7 +361,7 @@ export async function POST(request: Request) {
       }
       body = parsed as Record<string, unknown>;
     } catch {
-      return NextResponse.json(
+      return jsonResponse(
         {
           success: false,
           code: "INVALID_JSON",
@@ -250,19 +371,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Capa 2: Doble trampa Honeypot silenciosa (antes de rate limit y Resend)
-    const website = typeof body.website === "string" ? body.website.trim() : "";
-    const companyUrl =
-      typeof body.companyUrl === "string" ? body.companyUrl.trim() : "";
-    if (website || companyUrl) {
-      console.warn("Spam bloqueado vía honeypot:", {
-        ip: ipKey,
-        field: website ? "website" : "companyUrl",
-      });
-      return NextResponse.json({ success: true, note: "ok" }, { status: 200 });
-    }
-
-    // Limitador general anti-ráfaga / fuerza bruta por IP
+    // Limitador general anti-ráfaga / fuerza bruta / flood de logs por IP
     pruneHistory(ipAttempts, GENERAL_WINDOW_MS, now);
     const attempts = ipAttempts.get(ipKey) || [];
     if (attempts.length >= MAX_ATTEMPTS_PER_MINUTE) {
@@ -270,7 +379,7 @@ export async function POST(request: Request) {
         1,
         Math.ceil((GENERAL_WINDOW_MS - (now - attempts[0])) / 1000)
       );
-      return NextResponse.json(
+      return jsonResponse(
         {
           success: false,
           code: "RATE_LIMIT_BURST",
@@ -285,6 +394,17 @@ export async function POST(request: Request) {
     }
     attempts.push(now);
     ipAttempts.set(ipKey, attempts);
+
+    // Capa 2: Doble trampa Honeypot silenciosa (limitada por ipAttempts para evitar flood de logs)
+    const website = typeof body.website === "string" ? body.website.trim() : "";
+    const companyUrl =
+      typeof body.companyUrl === "string" ? body.companyUrl.trim() : "";
+    if (website || companyUrl) {
+      console.warn("Spam bloqueado vía honeypot:", {
+        field: website ? "website" : "companyUrl",
+      });
+      return jsonResponse({ success: true, note: "ok" }, { status: 200 });
+    }
 
     // Capa 3: Token HMAC firmado + Tiempo mínimo humano + Anti-Replay
     const rawToken = body.formToken as Partial<FormToken> | undefined;
