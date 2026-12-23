@@ -23,6 +23,7 @@ export const siteConfig = {
   name: "Enrique Becerra",
   alias: "Mod / ModLovelace",
   domain: "modlovelace.com",
+  labDomain: "lab.modlovelace.com",
   title: "Enrique Becerra (Mod) | Senior Software Engineer & Solutions Architect — Mobile, Web & Desktop",
   description:
     "Ingeniero de software y arquitecto de soluciones con amplia experiencia resolviendo retos técnicos complejos de extremo a extremo en ecosistemas móviles (Android/iOS), web moderna y software de escritorio (Linux/Windows/macOS).",
@@ -32,6 +33,7 @@ export const siteConfig = {
     linkedin: "https://www.linkedin.com/in/enrique-becerra-bo/",
     youtube: "https://www.youtube.com/@modlovelace",
     instagram: "https://www.instagram.com/modfin_lovelace/",
+    lab: "https://lab.modlovelace.com",
     vercel: "https://vercel.com/modlovelace",
   },
   now: {

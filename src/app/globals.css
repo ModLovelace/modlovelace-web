@@ -4,46 +4,109 @@
 
 @theme {
   --color-background: var(--background);
+  --color-surface-alt: var(--surface-alt);
+  --color-surface-frame: var(--surface-frame);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-border: var(--border);
   --color-card: var(--card);
-  --color-card-border: var(--card-border);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-purple: var(--accent-purple);
-  --color-accent-coral: var(--accent-coral);
+  --color-emerald-accent: var(--emerald);
+  --color-emerald-soft: var(--emerald-soft);
   --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-display: var(--font-display), var(--font-geist-sans), sans-serif;
+  --font-poster: var(--font-poster), Impact, "Arial Narrow", sans-serif;
+  --font-serif-editorial: var(--font-serif-editorial), Georgia, "Times New Roman", serif;
+  --font-display: var(--font-poster), var(--font-geist-sans), sans-serif;
 }
 
 :root {
-  /* Modo Claro Uniforme (Inspiración Delpaqq): Fondo Slate 50, Cards Blancas, Acentos Coral y Violeta */
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --muted: #475569;
-  --border: #e2e8f0;
+  color-scheme: light dark;
+  --background: #fafaf8;
+  --surface-alt: #f2f3f0;
+  --surface-frame: #e9ece8;
+  --foreground: #111412;
+  --muted: #5a615c;
+  --border: #d9ddd9;
   --card: #ffffff;
-  --card-border: #e2e8f0;
-  --accent: #ff6b4a;            /* Coral Primario */
-  --accent-hover: #ea580c;
-  --accent-purple: #7c3aed;     /* Violeta Interactivo */
-  --accent-coral: #ff6b4a;
+  --card-border: #d9ddd9;
+  --emerald: #007f52;
+  --emerald-hover: #006642;
+  --emerald-solid: #007f52;
+  --emerald-solid-hover: #006642;
+  --emerald-soft: rgba(0, 127, 82, 0.1);
+  --accent: #007f52;
+  --accent-hover: #006642;
+  --accent-purple: #007f52;
+  --accent-coral: #007f52;
+  accent-color: var(--emerald);
+  scrollbar-color: #b7beb9 #f2f3f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #0d110f;
+    --surface-alt: #131916;
+    --surface-frame: #1a221e;
+    --foreground: #f3f5f2;
+    --muted: #98a39c;
+    --border: #252f2a;
+    --card: #151c19;
+    --card-border: #252f2a;
+    --emerald: #10b981;
+    --emerald-hover: #34d399;
+    --emerald-solid: #047857;
+    --emerald-solid-hover: #065f46;
+    --emerald-soft: rgba(16, 185, 129, 0.14);
+    --accent: #10b981;
+    --accent-hover: #34d399;
+    --accent-purple: #10b981;
+    --accent-coral: #10b981;
+    scrollbar-color: #36453d #131916;
+  }
+}
+
+.light {
+  color-scheme: light;
+  --background: #fafaf8;
+  --surface-alt: #f2f3f0;
+  --surface-frame: #e9ece8;
+  --foreground: #111412;
+  --muted: #5a615c;
+  --border: #d9ddd9;
+  --card: #ffffff;
+  --card-border: #d9ddd9;
+  --emerald: #007f52;
+  --emerald-hover: #006642;
+  --emerald-solid: #007f52;
+  --emerald-solid-hover: #006642;
+  --emerald-soft: rgba(0, 127, 82, 0.1);
+  --accent: #007f52;
+  --accent-hover: #006642;
+  --accent-purple: #007f52;
+  --accent-coral: #007f52;
+  scrollbar-color: #b7beb9 #f2f3f0;
 }
 
 .dark {
-  /* Modo Oscuro Uniforme (Inspiración Delpaqq): Deep Slate Navy, Cards #131926, Acentos Coral y Violeta */
-  --background: #0d1117;
-  --foreground: #f1f5f9;
-  --muted: #94a3b8;
-  --border: #1e2638;
-  --card: #131926;
-  --card-border: #1e2638;
-  --accent: #ff6b4a;            /* Coral Primario */
-  --accent-hover: #ff5733;
-  --accent-purple: #8b5cf6;     /* Violeta Eléctrico */
-  --accent-coral: #ff6b4a;
+  color-scheme: dark;
+  --background: #0d110f;
+  --surface-alt: #131916;
+  --surface-frame: #1a221e;
+  --foreground: #f3f5f2;
+  --muted: #98a39c;
+  --border: #252f2a;
+  --card: #151c19;
+  --card-border: #252f2a;
+  --emerald: #10b981;
+  --emerald-hover: #34d399;
+  --emerald-solid: #047857;
+  --emerald-solid-hover: #065f46;
+  --emerald-soft: rgba(16, 185, 129, 0.14);
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-purple: #10b981;
+  --accent-coral: #10b981;
+  scrollbar-color: #36453d #131916;
 }
 
 html {
@@ -55,16 +118,35 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   min-height: 100vh;
-  letter-spacing: -0.012em;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 
+.font-poster {
+  font-family: var(--font-poster), Impact, "Arial Narrow", sans-serif;
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif-editorial), Georgia, "Times New Roman", serif;
+}
+
 .font-display {
-  font-family: var(--font-display), var(--font-geist-sans), sans-serif;
-  letter-spacing: 0.02em;
+  font-family: var(--font-poster), var(--font-geist-sans), sans-serif;
+  letter-spacing: 0.01em;
 }
 
 code, kbd, samp, pre {
   font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Native modal dialog scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(10 14 12 / 65%);
+  backdrop-filter: blur(4px);
 }

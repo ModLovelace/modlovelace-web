@@ -1,18 +1,22 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, ChevronDown, Laptop, Moon, Sun } from "lucide-react";
+
+const subscribeNoop = () => () => {};
 
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false
+  );
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setMounted(true);
-
     const handleClickOutside = (event: MouseEvent) => {
       if (
         dropdownRef.current &&
@@ -38,33 +42,33 @@ export function ThemeToggle() {
 
   if (!mounted) {
     return (
-      <div className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] opacity-40 flex items-center gap-1.5 text-xs">
-        <Laptop className="w-3.5 h-3.5" />
-        <span className="hidden sm:inline">Sistema</span>
+      <div className="h-8 px-2.5 border border-[var(--border)] bg-transparent opacity-50 flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--muted)]">
+        <Laptop className="w-3.5 h-3.5 text-[var(--emerald)]" />
+        <span className="hidden sm:inline">Tema</span>
       </div>
     );
   }
 
   const options = [
-    { value: "system", label: "Sistema", icon: Laptop },
     { value: "light", label: "Claro", icon: Sun },
     { value: "dark", label: "Oscuro", icon: Moon },
+    { value: "system", label: "Sistema", icon: Laptop },
   ];
 
   const currentOption =
-    options.find((opt) => opt.value === theme) || options[0];
+    options.find((opt) => opt.value === theme) || options[2];
   const CurrentIcon = currentOption.icon;
 
   return (
     <div className="relative" ref={dropdownRef}>
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--border)]/40 text-[var(--foreground)] flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shadow-xs"
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="h-8 px-2.5 border border-[var(--border)] hover:border-[var(--emerald)] bg-[var(--background)] text-[var(--foreground)] flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] transition-colors cursor-pointer"
         aria-label="Seleccionar tema visual"
         aria-expanded={isOpen}
       >
-        <CurrentIcon className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+        <CurrentIcon className="w-3.5 h-3.5 text-[var(--emerald)]" />
         <span className="hidden sm:inline">{currentOption.label}</span>
         <ChevronDown
           className={`w-3 h-3 text-[var(--muted)] transition-transform duration-200 ${
@@ -74,9 +78,9 @@ export function ThemeToggle() {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-1.5 w-36 rounded-xl border border-[var(--border)] bg-[var(--card)] py-1 shadow-lg z-50 animate-in fade-in slide-in-from-top-1 duration-150">
-          <div className="px-2 py-1 text-[10px] uppercase font-mono text-[var(--muted)] tracking-wider border-b border-[var(--border)] mb-1">
-            Tema Visual
+        <div className="absolute right-0 mt-1.5 w-36 border border-[var(--border)] bg-[var(--card)] py-1 shadow-lg z-50">
+          <div className="px-3 py-1.5 text-[9px] uppercase font-mono text-[var(--muted)] tracking-[0.18em] border-b border-[var(--border)] mb-1">
+            Apariencia
           </div>
 
           {options.map((option) => {
@@ -91,16 +95,16 @@ export function ThemeToggle() {
                   setTheme(option.value);
                   setIsOpen(false);
                 }}
-                className={`w-full px-2.5 py-1.5 flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                className={`w-full px-3 py-2 flex items-center justify-between text-[11px] font-mono tracking-wide transition-colors cursor-pointer ${
                   isSelected
-                    ? "bg-violet-500/10 text-violet-600 dark:text-violet-400 font-semibold"
-                    : "text-[var(--foreground)] hover:bg-[var(--border)]/40"
+                    ? "bg-[var(--emerald-soft)] text-[var(--emerald)] font-semibold"
+                    : "text-[var(--foreground)] hover:bg-[var(--surface-alt)]"
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <span className="flex items-center gap-2">
                   <Icon className="w-3.5 h-3.5" />
                   <span>{option.label}</span>
-                </div>
+                </span>
                 {isSelected && <Check className="w-3.5 h-3.5" />}
               </button>
             );

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Barlow_Condensed } from "next/font/google";
+import { Geist, Geist_Mono, Anton, Playfair_Display } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
@@ -16,16 +16,22 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const barlowCondensed = Barlow_Condensed({
-  variable: "--font-display",
+const antonPoster = Anton({
+  variable: "--font-poster",
   subsets: ["latin"],
-  weight: ["600", "700", "800"],
+  weight: "400",
+});
+
+const playfairEditorial = Playfair_Display({
+  variable: "--font-serif-editorial",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
 });
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fafafa" },
-    { media: "(prefers-color-scheme: dark)", color: "#000000" },
+    { media: "(prefers-color-scheme: light)", color: "#fafaf8" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d110f" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -34,28 +40,23 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(`https://${siteConfig.domain}`),
   title: {
-    default: "Enrique Becerra | Ingeniero de Software & Soluciones Móviles",
+    default: "Enrique Becerra | Ingeniero de Soluciones · Mobile, Web & Desktop",
     template: "%s | Enrique Becerra",
   },
   description:
-    "Portafolio oficial de Enrique Becerra (ModLovelace). Ingeniero de software especializado en aplicaciones móviles (Flutter, Android, iOS), backend robusto (.NET Core, Docker) y flujos con agentes de IA.",
+    "Portafolio editorial de Enrique Becerra (ModLovelace). Ingeniero de soluciones diseñando software de extremo a extremo en Mobile, Web, Desktop y tooling open source.",
   keywords: [
     "Enrique Becerra",
     "ModLovelace",
-    "Enrique Rafael Becerra Bocangel",
-    "Ingeniero de Software",
-    "Desarrollador Flutter",
-    "Mobile Specialist",
-    "Desarrollo Móvil",
-    "Android",
-    "iOS",
+    "Ingeniero de Soluciones",
+    "Solutions Engineer",
+    "Arquitectura de Software",
+    "Mobile",
+    "Web",
+    "Desktop",
     "Flutter",
+    "Swift 6",
     ".NET Core",
-    "Docker",
-    "Catjang-Sue",
-    "Desarrollador Perú",
-    "Software Engineer Peru",
-    "AI Agent Workflows",
     "Open Source",
   ],
   authors: [{ name: "Enrique Becerra", url: `https://${siteConfig.domain}` }],
@@ -76,9 +77,9 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: "Enrique Becerra | Ingeniero de Software & Soluciones Móviles",
+    title: "Enrique Becerra | Ingeniero de Soluciones · Mobile, Web & Desktop",
     description:
-      "Especialista en ecosistemas móviles (Flutter, Android, iOS), backend con .NET Core y Docker, y orquestación deliberada de agentes de IA.",
+      "Arquitectura resiliente, claridad técnica e impacto medible en Mobile, Web, Desktop y herramientas open source.",
     url: `https://${siteConfig.domain}`,
     siteName: "Enrique Becerra (ModLovelace)",
     locale: "es_PE",
@@ -86,9 +87,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Enrique Becerra | Ingeniero de Software & Soluciones Móviles",
+    title: "Enrique Becerra | Ingeniero de Soluciones",
     description:
-      "Especialista en ecosistemas móviles (Flutter, Android, iOS), backend con .NET Core y Docker, y orquestación deliberada de agentes de IA.",
+      "Soluciones de software de extremo a extremo en Mobile, Web, Desktop y tooling open source.",
     creator: "@modlovelace",
   },
   icons: {
@@ -99,7 +100,6 @@ export const metadata: Metadata = {
   },
 };
 
-// Datos Estructurados Schema.org para Google Knowledge Graph
 const jsonLd = {
   "@context": "https://schema.org",
   "@graph": [
@@ -109,34 +109,36 @@ const jsonLd = {
       name: "Enrique Becerra",
       alternateName: ["ModLovelace", "Mod", "Enrique Rafael Becerra Bocangel"],
       url: `https://${siteConfig.domain}`,
-      jobTitle: "Software Engineer & Mobile Solutions Architect",
+      jobTitle: "Ingeniero de Soluciones · Mobile, Web & Desktop",
       description: siteConfig.description,
       email: siteConfig.email,
       sameAs: [
         siteConfig.links.github,
         siteConfig.links.linkedin,
         siteConfig.links.youtube,
+        siteConfig.links.instagram,
+        siteConfig.links.lab,
       ],
       knowsAbout: [
+        "Arquitectura de Soluciones",
         "Flutter",
         "Dart",
-        "Android",
-        "iOS",
+        "Swift 6",
         "Kotlin",
-        "Swift",
+        "React",
+        "Next.js",
         ".NET Core",
         "Docker",
+        "Linux",
         "Electron",
-        "Artificial Intelligence",
-        "TypeScript",
-        "React",
+        "AI Agent Workflows",
       ],
     },
     {
       "@type": "WebSite",
       "@id": `https://${siteConfig.domain}/#website`,
       url: `https://${siteConfig.domain}`,
-      name: "Enrique Becerra | Portafolio Oficial",
+      name: "Enrique Becerra | Ingeniero de Soluciones",
       description: siteConfig.description,
       publisher: {
         "@id": `https://${siteConfig.domain}/#person`,
@@ -152,16 +154,25 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="es" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} ${barlowCondensed.variable} h-full`}>
+    <html
+      lang="es"
+      suppressHydrationWarning
+      className={`${geistSans.variable} ${geistMono.variable} ${antonPoster.variable} ${playfairEditorial.variable} h-full`}
+    >
       <head>
-        <meta name="google-site-verification" content="SquMRkov6k2-OVLRw2kYtdcpCZMacVnstCJCJ4ioU2o" />
+        <meta name="color-scheme" content="light dark" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)] transition-colors duration-150 antialiased">
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange={false}>
+      <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)] transition-colors duration-200 antialiased">
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="system"
+          enableSystem
+          disableTransitionOnChange={false}
+        >
           <Header />
           <main className="flex-1">{children}</main>
           <Footer />

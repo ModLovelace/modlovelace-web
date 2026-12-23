@@ -1,21 +1,19 @@
-import { LockerHero } from "@/components/sections/locker-hero";
-import { NowSection } from "@/components/sections/now-section";
-import { ProjectsSection } from "@/components/sections/projects-section";
-import { InvestigationsSection } from "@/components/sections/investigations-section";
-import { AboutSection } from "@/components/sections/about-section";
-import { WorkFormatsSection } from "@/components/sections/work-formats-section";
-import { ContactSection } from "@/components/sections/contact-section";
+import { EditorialHero } from "@/components/sections/editorial-hero";
+import { EditorialProjects } from "@/components/sections/editorial-projects";
+import { EditorialSkillsImpact } from "@/components/sections/editorial-skills-impact";
+import { LabSection } from "@/components/sections/lab-section";
+import { EditorialFormats } from "@/components/sections/editorial-formats";
+import { EditorialConnect } from "@/components/sections/editorial-connect";
 
 export default function Home() {
   return (
-    <div className="flex flex-col space-y-0">
-      <LockerHero />
-      <NowSection />
-      <ProjectsSection />
-      <InvestigationsSection />
-      <AboutSection />
-      <WorkFormatsSection />
-      <ContactSection />
+    <div className="flex flex-col">
+      <EditorialHero />
+      <EditorialProjects />
+      <EditorialSkillsImpact />
+      <LabSection />
+      <EditorialFormats />
+      <EditorialConnect />
     </div>
   );
 }

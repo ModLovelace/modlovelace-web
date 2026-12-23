@@ -15,6 +15,7 @@ export interface LabEntry {
     codeSnippet?: string;
   };
   link?: { label: string; url: string };
+  relatedProject?: { name: string; role: string; url?: string };
 }
 
 export const LAB_ENTRIES: LabEntry[] = [
@@ -24,6 +25,10 @@ export const LAB_ENTRIES: LabEntry[] = [
     categoryLabel: "StarForces Lab · Videojuegos (Swift 6 & iOS 17+)",
     status: "En Desarrollo",
     date: "Noviembre 2026",
+    relatedProject: {
+      name: "StarForces Game",
+      role: "Proyecto en curso · iOS 2.5D",
+    },
     title: "StarForcesGame: Videojuego 2D/2.5D nativo en Swift 6 para iOS con despliegue Linux por USB",
     summary:
       "Arquitectura de juego híbrida desacoplada para iPhone (iOS 17+): motor de físicas puro en Swift a 60 FPS, renderizado 2.5D en SceneKit (Metal) con cámara ortográfica y jerarquía parallax en 6 capas Z. Pipeline de compilación independiente en Linux e instalación directa por USB mediante xtool en < 2 segundos.",
@@ -72,6 +77,11 @@ let stageZLayers: [(name: String, z: Float)] = [
     categoryLabel: "Catjang Lab · Linux Nativo (GNOME 50 & Wayland)",
     status: "En Desarrollo",
     date: "Octubre 2026",
+    relatedProject: {
+      name: "Catjang-Sue",
+      role: "Proyecto activo · Desktop Multi-OS",
+      url: "https://catjang.modlovelace.com",
+    },
     title: "Implementación nativa en GNOME 50.1 y Wayland: Arquitectura híbrida, 16 segmentos y 115 tests",
     summary:
       "Avance en worktree experimental para Linux (validado en Ubuntu 26.04, GNOME 50.1 y Wayland). GNOME dibuja la mascota de forma nativa con cuerpo de 16 segmentos, acordeón elástico, teclado global fuera del visor y termodinámica reactiva; Electron conserva configuración, licencia y audio sin alterar los renderizadores de Windows ni macOS.",
@@ -123,6 +133,11 @@ let stageZLayers: [(name: String, z: Float)] = [
     categoryLabel: "Contribución Open Source · Dart & Flutter DevTools",
     status: "Completado",
     date: "Octubre 2026",
+    relatedProject: {
+      name: "Network JSON · DevTools",
+      role: "Open Source · pub.dev",
+      url: "https://pub.dev/packages/network_json_devtools",
+    },
     title: "Extensión para Dart DevTools: Inspección HTTP en vivo y descifrado criptográfico local",
     summary:
       "Diseño y desarrollo de una contribución open source al ecosistema Dart & Flutter para DevTools: captura el tráfico de red de aplicaciones, renderiza un árbol JSON reactivo y descifra payloads sobre RSA/AES en memoria sin tocar el almacenamiento local.",
@@ -170,6 +185,11 @@ dev_dependencies:
     categoryLabel: "Catjang Lab · Linux Wayland",
     status: "En Desarrollo",
     date: "Octubre 2026",
+    relatedProject: {
+      name: "Catjang-Sue",
+      role: "Desktop · Linux Wayland",
+      url: "https://catjang.modlovelace.com",
+    },
     title: "Seguimiento de cursor global a 50Hz en GNOME Shell Wayland vía DBus",
     summary:
       "En Wayland moderno, screen.getCursorScreenPoint() de Electron se congela sobre apps nativas. Diseñé un daemon ligero en Python que consulta GNOME Shell a través de DBus para alimentar la mirada reactiva de Catjang.",
@@ -207,6 +227,11 @@ x, y = proxy.GetWMInfo()["cursor"]`,
     categoryLabel: "Catjang Lab · Físicas & UI",
     status: "Completado",
     date: "Septiembre 2026",
+    relatedProject: {
+      name: "Catjang-Sue",
+      role: "Físicas & Electron",
+      url: "https://catjang.modlovelace.com",
+    },
     title: "Elongación de 16 segmentos y péndulo con BrowserWindow.setShape()",
     summary:
       "Recorte de ventana transparente a 111x111px en reposo, y desactivación dinámica con setWindowShape([]) durante el arrastre para desplegar el acordeón elástico (385px) y la oscilación pendular sin parpadeos.",
@@ -235,6 +260,11 @@ x, y = proxy.GetWMInfo()["cursor"]`,
     categoryLabel: "IA & Workflows · Agentes Autónomos",
     status: "En Investigación",
     date: "Octubre 2026",
+    relatedProject: {
+      name: "Modfin & Catjang IA",
+      role: "I+D · Agentes Autónomos",
+      url: "https://www.instagram.com/modfin_lovelace/",
+    },
     title: "Orquestación multi-agente y guardarraíles: Gemini CLI, Claude & Cursor",
     summary:
       "Protocolo de comunicación reactivo entre agentes de inteligencia artificial y el entorno de trabajo. Reacciones de estado en vivo a concentración profunda, ejecución de comandos y confirmación de cambios.",
@@ -259,6 +289,11 @@ x, y = proxy.GetWMInfo()["cursor"]`,
     categoryLabel: "Web Audio · Síntesis Procedural",
     status: "Completado",
     date: "Septiembre 2026",
+    relatedProject: {
+      name: "Regala Flores",
+      role: "Web Audio Procedural",
+      url: "https://regalaflores.modlovelace.com",
+    },
     title: "Síntesis acústica en tiempo real con Web Audio API (Cero archivos MP3)",
     summary:
       "Cómo generar 4 melodías completas en bucle continuo sintetizadas en vivo por el navegador mediante curvas exponenciales, sin archivos MP3 ni reinicios al tocar elementos interactivos.",
@@ -296,6 +331,10 @@ gain.connect(ctx.destination);`,
     categoryLabel: "Arquitectura Móvil · Sistemas",
     status: "Completado",
     date: "Agosto 2026",
+    relatedProject: {
+      name: "Sistemas Enterprise & Fintech",
+      role: "Arquitectura Móvil Crítica",
+    },
     title: "Arquitecturas offline-first con colas de sincronización deterministas",
     summary:
       "Estrategias de persistencia cifrada y reconciliación de datos sin conectividad en entornos mineros e industriales (WebControl) y aplicaciones financieras de alta concurrencia (Santa Isabel).",

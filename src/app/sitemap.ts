@@ -9,7 +9,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1.0,
     },
     {
-      url: "https://modlovelace.com/lab",
+      url: "https://lab.modlovelace.com",
       lastModified: new Date(),
       changeFrequency: "weekly",
       priority: 0.9,

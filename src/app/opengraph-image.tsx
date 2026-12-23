@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Enrique Becerra (ModLovelace) | Ingeniero de Software & Especialista Móvil";
+export const alt =
+  "Enrique Becerra (ModLovelace) | Ingeniero de Soluciones & Tech Lead";
 export const size = {
   width: 1200,
   height: 630,
@@ -17,26 +18,71 @@ export default async function Image() {
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          backgroundColor: "#050505",
+          backgroundColor: "#0d110f",
           padding: "80px",
           fontFamily: "system-ui, -apple-system, sans-serif",
-          color: "#ededed",
+          color: "#f4f6f4",
+          border: "1px solid #1e2823",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "22px", color: "#808080" }}>
-          <div style={{ width: "10px", height: "10px", borderRadius: "50%", backgroundColor: "#e63946" }} />
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            fontSize: "20px",
+            color: "#9aa59f",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+          }}
+        >
+          <div
+            style={{
+              width: "12px",
+              height: "12px",
+              borderRadius: "50%",
+              backgroundColor: "#10b981",
+            }}
+          />
           <span>modlovelace.com</span>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          <div style={{ fontSize: "64px", fontWeight: "600", letterSpacing: "-0.03em", color: "#ffffff" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+          <div
+            style={{
+              fontSize: "72px",
+              fontWeight: "700",
+              letterSpacing: "-0.02em",
+              color: "#ffffff",
+            }}
+          >
             Enrique Becerra
           </div>
-          <div style={{ fontSize: "28px", color: "#e63946", fontWeight: "500" }}>
-            Ingeniero de Software &amp; Soluciones Móviles
+          <div
+            style={{
+              width: "72px",
+              height: "4px",
+              backgroundColor: "#10b981",
+            }}
+          />
+          <div
+            style={{
+              fontSize: "28px",
+              color: "#10b981",
+              fontWeight: "600",
+            }}
+          >
+            Ingeniero de Soluciones &amp; Tech Lead · Mobile, Web &amp; Desktop
           </div>
-          <div style={{ fontSize: "22px", color: "#999999", maxWidth: "900px", lineHeight: "1.4" }}>
-            Android · iOS · Flutter · .NET Core · Docker · Agentes de IA
+          <div
+            style={{
+              fontSize: "22px",
+              color: "#9aa59f",
+              maxWidth: "960px",
+              lineHeight: "1.45",
+            }}
+          >
+            Arquitectura de Software · Liderazgo de Equipos · Open Source &amp; I+D
           </div>
         </div>
 
@@ -45,13 +91,13 @@ export default async function Image() {
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            borderTop: "1px solid #1f1f1f",
+            borderTop: "1px solid #1e2823",
             paddingTop: "24px",
             fontSize: "18px",
-            color: "#666666",
+            color: "#7f8c85",
           }}
         >
-          <span>Portafolio Profesional</span>
+          <span>modlovelace.com · lab.modlovelace.com</span>
           <span>github.com/ModLovelace</span>
         </div>
       </div>
